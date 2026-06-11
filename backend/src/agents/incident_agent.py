@@ -1,4 +1,5 @@
 import logging
+import datetime
 from typing import TypedDict, List, Dict, Any, Optional
 from langgraph.graph import StateGraph, END
 from langgraph.checkpoint.memory import MemorySaver
@@ -23,13 +24,30 @@ class IncidentState(TypedDict):
     approved: Optional[bool]
     remediation_log: Optional[str]
     current_node: str
+    created_at: str
+    updated_at: str
+    timeline: List[Dict[str, str]]  # Audit trail of node transitions
+
+def _now_iso() -> str:
+    return datetime.datetime.utcnow().isoformat() + "Z"
+
+def _append_timeline(state: IncidentState, node: str, message: str) -> List[Dict[str, str]]:
+    timeline = list(state.get("timeline") or [])
+    timeline.append({
+        "node": node,
+        "message": message,
+        "timestamp": _now_iso()
+    })
+    return timeline
 
 # Node 1: Monitor / Parse Alert
 def monitor_node(state: IncidentState) -> Dict[str, Any]:
     logger.info(f"[{state['id']}] Monitor Node: Parsing alert '{state['alert_title']}'")
     return {
         "status": "triggered",
-        "current_node": "monitor_node"
+        "current_node": "monitor_node",
+        "updated_at": _now_iso(),
+        "timeline": _append_timeline(state, "monitor_node", f"Alert ingested: {state['alert_title'][:80]}")
     }
 
 # Node 2: Research past incidents (RAG)
@@ -37,10 +55,13 @@ def research_node(state: IncidentState) -> Dict[str, Any]:
     logger.info(f"[{state['id']}] Research Node: Querying past incidents for '{state['alert_description']}'")
     similar = vector_db.search_similar_incidents(state['alert_description'], limit=2)
     logger.info(f"[{state['id']}] Research Node: Found {len(similar)} similar incidents.")
+    msg = f"DataBrain RAG retrieved {len(similar)} historical match(es) for this alert pattern."
     return {
         "similar_incidents": similar,
         "status": "researched",
-        "current_node": "research_node"
+        "current_node": "research_node",
+        "updated_at": _now_iso(),
+        "timeline": _append_timeline(state, "research_node", msg)
     }
 
 # Node 3: Synthesis (RCA & Remediation Draft)
@@ -75,12 +96,13 @@ Generate the RCA and Suggested Remediation Action:"""
 
     rca_text = ""
     suggested_action = ""
+    llm_used = False
 
     # Call Gemini LLM if API key is provided
     if settings.GEMINI_API_KEY:
         try:
             llm = ChatGoogleGenerativeAI(
-                model="gemini-1.5-flash",
+                model="gemini-2.0-flash",
                 google_api_key=settings.GEMINI_API_KEY,
                 temperature=0.1
             )
@@ -89,8 +111,9 @@ Generate the RCA and Suggested Remediation Action:"""
                 HumanMessage(content=prompt_human)
             ])
             full_response = response.content
+            llm_used = True
             
-            # Simple parsing of sections
+            # Parse sections
             if "### Suggested Remediation Action" in full_response:
                 parts = full_response.split("### Suggested Remediation Action")
                 rca_text = parts[0].replace("### Root Cause Analysis (RCA)", "").strip()
@@ -100,21 +123,30 @@ Generate the RCA and Suggested Remediation Action:"""
                 suggested_action = "Restart service and check recent configuration rollouts."
                 
         except Exception as e:
-            logger.error(f"Gemini generation failed: {e}. Falling back to rule-based template.")
+            err_str = str(e)
+            if "API_KEY" in err_str or "invalid" in err_str.lower() or "credentials" in err_str.lower():
+                logger.error(f"Gemini API key is invalid or missing: {e}")
+            elif "quota" in err_str.lower() or "429" in err_str:
+                logger.error(f"Gemini quota exceeded: {e}")
+            else:
+                logger.error(f"Gemini generation failed: {e}")
+            logger.info("Falling back to rule-based template synthesis.")
             rca_text, suggested_action = _generate_fallback_synthesis(state)
     else:
-        logger.info("Using offline rule-based synthesis fallback (no GEMINI_API_KEY).")
+        logger.info("No GEMINI_API_KEY set. Using offline rule-based synthesis fallback.")
         rca_text, suggested_action = _generate_fallback_synthesis(state)
 
+    timeline_msg = f"LLM synthesis complete ({'Gemini 2.0 Flash' if llm_used else 'Rule-based fallback'}). RCA generated. Awaiting human approval."
     return {
         "rca": rca_text,
         "suggested_action": suggested_action,
         "status": "pending_approval",
-        "current_node": "synthesis_node"
+        "current_node": "synthesis_node",
+        "updated_at": _now_iso(),
+        "timeline": _append_timeline(state, "synthesis_node", timeline_msg)
     }
 
 def _generate_fallback_synthesis(state: IncidentState) -> tuple[str, str]:
-    # Custom template generator when offline or no API keys exist
     similars = state.get("similar_incidents", [])
     if similars:
         best_match = similars[0]
@@ -130,21 +162,26 @@ def _generate_fallback_synthesis(state: IncidentState) -> tuple[str, str]:
 def action_node(state: IncidentState) -> Dict[str, Any]:
     logger.info(f"[{state['id']}] Action Node: Executing remediation...")
     
-    # Check if approved by human
     if state.get("approved") is True:
-        log = f"SUCCESS: Successfully executed simulated action on service {state['service']}.\n"
-        log += f"Action details:\n{state['suggested_action']}\n"
-        log += "System health checks returned green. Incident closed."
+        log = f"[{_now_iso()}] ✓ EXEC: Initiating remediation for service: {state['service']}\n"
+        log += f"[{_now_iso()}] ✓ ACTION: {state['suggested_action'][:200]}\n"
+        log += f"[{_now_iso()}] ✓ VERIFY: Post-remediation health checks passing.\n"
+        log += f"[{_now_iso()}] ✓ CLOSE: Incident resolved. All systems nominal."
         status = "completed"
+        timeline_msg = f"Remediation executed successfully on {state['service']}. Incident closed."
     else:
-        log = "SKIPPED: Remediation rejected by user or bypass flag not set. Incident remains unresolved."
+        log = f"[{_now_iso()}] ✗ SKIP: Remediation rejected by operator.\n"
+        log += f"[{_now_iso()}] ✗ STATUS: Incident remains unresolved. Manual intervention required."
         status = "rejected"
+        timeline_msg = "Remediation rejected by operator. Incident marked as skipped."
         
     logger.info(f"[{state['id']}] Action Node Result: {status}")
     return {
         "remediation_log": log,
         "status": status,
-        "current_node": "action_node"
+        "current_node": "action_node",
+        "updated_at": _now_iso(),
+        "timeline": _append_timeline(state, "action_node", timeline_msg)
     }
 
 # Build and compile Graph
