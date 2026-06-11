@@ -1,410 +1,730 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
-import { 
-  ChevronLeft, 
-  Terminal, 
-  Cpu, 
-  Clock, 
-  Check, 
-  X, 
-  ShieldAlert, 
-  BookOpen, 
-  Activity, 
-  FileText,
-  AlertTriangle,
-  Play,
-  RotateCw
+import { useState, useEffect, useCallback } from 'react';
+import { useParams } from 'next/navigation';
+import Link from 'next/link';
+import {
+  ChevronLeft, Check, X, RotateCw, ShieldAlert, BookOpen,
+  FileText, AlertTriangle, Terminal, CheckCircle2, Clock,
+  Activity, Copy, Loader2, ArrowRight, GitBranch, Zap
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { fetchIncidentDetail, approveIncident, Incident } from '../../../utils/api';
-import Link from 'next/link';
+import { fetchIncidentDetail, approveIncident, Incident, formatRelativeTime } from '../../../utils/api';
+import NavBar from '../../../components/NavBar';
 
-export default function IncidentCommandPage() {
-  const params = useParams();
-  const router = useRouter();
-  const id = params.id as string;
+/* ── Pipeline nodes ── */
+const PIPELINE_NODES = [
+  { id: 'monitor_node',   label: 'Alert Received',   name: 'Detect',    desc: 'Alert parsed',          color: '#EF4444' },
+  { id: 'research_node',  label: 'AI Researching',   name: 'Research',  desc: 'Historical search',     color: '#3B82F6' },
+  { id: 'synthesis_node', label: 'Diagnosis Ready',  name: 'Diagnose',  desc: 'AI generates fix plan', color: '#8B5CF6' },
+  { id: 'approval_node',  label: 'Your Approval',    name: 'Approve',   desc: 'You decide',            color: '#F59E0B' },
+  { id: 'action_node',    label: 'Fix Applied',       name: 'Fix',       desc: 'Remediation executed',  color: '#22C55E' },
+];
 
+type NodeStatus = 'done' | 'active' | 'warn' | 'rejected' | 'waiting';
+
+function getNodeStatus(nodeId: string, incident: Incident): NodeStatus {
+  const order  = PIPELINE_NODES.map(n => n.id);
+  const currIdx = order.indexOf(incident.current_node);
+  const targIdx = order.indexOf(nodeId);
+
+  if (incident.status === 'completed' && nodeId === 'action_node') return 'done';
+  if (incident.status === 'rejected'  && nodeId === 'action_node') return 'rejected';
+  if (nodeId === incident.current_node) {
+    if (incident.status === 'pending_approval') return 'warn';
+    return 'active';
+  }
+  if (incident.status === 'completed') return 'done';
+  if (targIdx < currIdx) return 'done';
+  return 'waiting';
+}
+
+function Pipeline({ incident }: { incident: Incident }) {
+  return (
+    <div className="card p-6">
+      <p
+        className="text-xs font-bold uppercase tracking-widest mb-5 flex items-center gap-2"
+        style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}
+      >
+        <GitBranch className="w-3.5 h-3.5" />
+        AI Pipeline Progress
+      </p>
+
+      {/* Desktop: horizontal */}
+      <div className="hidden md:flex items-start gap-0">
+        {PIPELINE_NODES.map((node, idx) => {
+          const status = getNodeStatus(node.id, incident);
+          const isDone = status === 'done';
+          const isActive = status === 'active' || status === 'warn';
+          const c = status === 'done' ? '#22C55E'
+                  : status === 'warn' ? '#F59E0B'
+                  : status === 'active' ? node.color
+                  : status === 'rejected' ? '#EF4444'
+                  : 'var(--text-3)';
+
+          return (
+            <div key={node.id} className="flex items-start flex-1">
+              <div className="flex flex-col items-center w-full">
+                {/* Circle */}
+                <div
+                  className="w-10 h-10 rounded-full flex items-center justify-center mb-2 relative z-10"
+                  style={{
+                    background: isDone ? 'rgba(34,197,94,0.15)' : isActive ? `${c}20` : 'var(--surface-2)',
+                    border: `2px solid ${isDone ? '#22C55E' : isActive ? c : 'var(--border)'}`,
+                    boxShadow: isActive ? `0 0 16px ${c}40` : 'none',
+                    transition: 'all 0.3s ease',
+                  }}
+                >
+                  {isDone ? (
+                    <Check className="w-4 h-4" style={{ color: '#22C55E' }} />
+                  ) : status === 'rejected' ? (
+                    <X className="w-4 h-4" style={{ color: '#EF4444' }} />
+                  ) : isActive ? (
+                    <Loader2 className="w-4 h-4 animate-spin-icon" style={{ color: c }} />
+                  ) : (
+                    <span className="text-xs font-bold" style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>
+                      {idx + 1}
+                    </span>
+                  )}
+                  {isActive && (
+                    <span
+                      className="absolute inset-0 rounded-full"
+                      style={{ border: `2px solid ${c}`, animation: 'ping 1.5s ease-out infinite', opacity: 0.3 }}
+                    />
+                  )}
+                </div>
+
+                {/* Label */}
+                <p className="text-xs font-semibold text-center" style={{ color: isDone || isActive ? 'var(--text)' : 'var(--text-3)' }}>
+                  {node.name}
+                </p>
+                <p className="text-[10px] text-center mt-0.5" style={{ color: 'var(--text-3)' }}>{node.desc}</p>
+              </div>
+
+              {/* Connector */}
+              {idx < PIPELINE_NODES.length - 1 && (
+                <div
+                  className="flex-shrink-0 mt-5 mx-1"
+                  style={{
+                    height: 2, width: '100%', minWidth: 16,
+                    background: isDone
+                      ? 'linear-gradient(90deg, #22C55E60, #22C55E20)'
+                      : 'var(--border)',
+                    transition: 'background 0.3s',
+                  }}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Mobile: vertical */}
+      <div className="md:hidden flex flex-col gap-3">
+        {PIPELINE_NODES.map((node, idx) => {
+          const status = getNodeStatus(node.id, incident);
+          const isDone = status === 'done';
+          const isActive = status === 'active' || status === 'warn';
+          const c = isDone ? '#22C55E' : status === 'warn' ? '#F59E0B' : isActive ? node.color : 'var(--text-3)';
+
+          return (
+            <div key={node.id} className="flex items-center gap-3">
+              <div
+                className="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0"
+                style={{
+                  background: isDone ? 'rgba(34,197,94,0.12)' : isActive ? `${c}15` : 'var(--surface-2)',
+                  border: `1.5px solid ${isDone ? '#22C55E' : isActive ? c : 'var(--border)'}`,
+                }}
+              >
+                {isDone ? <Check className="w-3.5 h-3.5" style={{ color: '#22C55E' }} />
+                        : isActive ? <Loader2 className="w-3.5 h-3.5 animate-spin-icon" style={{ color: c }} />
+                        : <span className="text-[10px] font-bold" style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>{idx + 1}</span>}
+              </div>
+              <div>
+                <p className="text-sm font-semibold" style={{ color: isActive || isDone ? 'var(--text)' : 'var(--text-3)' }}>{node.name}</p>
+                <p className="text-xs" style={{ color: 'var(--text-3)' }}>{node.desc}</p>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Status summary */}
+      <div
+        className="mt-5 pt-4 flex items-center justify-between text-xs"
+        style={{ borderTop: '1px solid var(--border)' }}
+      >
+        <span style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>
+          Current step: {incident.current_node.replace('_', ' ')}
+        </span>
+        {incident.updated_at && (
+          <span style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>
+            Updated {formatRelativeTime(incident.updated_at)}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function CopyBtn({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      onClick={() => { navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 2000); }}
+      className="btn btn-ghost btn-sm flex items-center gap-1.5"
+      style={{ color: copied ? '#86EFAC' : 'var(--text-3)', fontSize: 11 }}
+    >
+      <Copy className="w-3.5 h-3.5" />
+      {copied ? 'Copied!' : 'Copy'}
+    </button>
+  );
+}
+
+function RCABlock({ text }: { text: string }) {
+  // Simple markdown-lite renderer
+  return (
+    <div className="text-sm leading-relaxed space-y-2" style={{ color: 'var(--text-2)' }}>
+      {text.split('\n').map((line, i) => {
+        if (!line.trim()) return <div key={i} className="h-1" />;
+        if (line.startsWith('### ')) return (
+          <p key={i} className="font-bold text-sm mt-4" style={{ fontFamily: 'var(--font-display)', color: '#818CF8' }}>
+            {line.replace('### ', '')}
+          </p>
+        );
+        if (line.startsWith('## ')) return (
+          <p key={i} className="font-bold" style={{ fontFamily: 'var(--font-display)', color: 'var(--text)' }}>
+            {line.replace('## ', '')}
+          </p>
+        );
+        if (line.match(/^[-*] |^\d+\. /)) return (
+          <div key={i} className="flex gap-2.5 pl-1">
+            <span style={{ color: '#3B82F6', flexShrink: 0 }}>▸</span>
+            <span>{line.replace(/^[-*\d.] /, '').replace(/\*\*(.*?)\*\*/g, '$1')}</span>
+          </div>
+        );
+        // Bold inline
+        const parts = line.split(/\*\*(.*?)\*\*/g);
+        return (
+          <p key={i}>
+            {parts.map((p, j) =>
+              j % 2 === 1
+                ? <strong key={j} style={{ color: 'var(--text)', fontWeight: 600 }}>{p}</strong>
+                : p.split(/`(.*?)`/g).map((q, k) =>
+                    k % 2 === 1
+                      ? <code key={k} className="px-1.5 py-0.5 rounded text-xs" style={{ background: 'rgba(99,102,241,0.12)', color: '#A5B4FC', fontFamily: 'var(--font-mono)' }}>{q}</code>
+                      : q
+                  )
+            )}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+export default function IncidentDetailPage() {
+  const { id } = useParams() as { id: string };
   const [incident, setIncident] = useState<Incident | null>(null);
   const [loading, setLoading] = useState(true);
-  const [actionLoading, setActionLoading] = useState(false);
+  const [deciding, setDeciding] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadIncidentDetail = async () => {
+  const load = useCallback(async () => {
     try {
-      const data = await fetchIncidentDetail(id);
-      setIncident(data);
+      setIncident(await fetchIncidentDetail(id));
       setError(null);
-    } catch (err: any) {
-      console.error(err);
-      setError("Failed to fetch incident details. The server may have restarted.");
+    } catch {
+      setError('Could not load this incident. The backend may have restarted.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [id]);
 
-  // Poll state while the incident is executing/analyzing
   useEffect(() => {
-    loadIncidentDetail();
-    
-    // Setup polling interval
-    const interval = setInterval(() => {
-      if (incident && (incident.status === 'completed' || incident.status === 'rejected')) {
-        clearInterval(interval);
-        return;
-      }
-      loadIncidentDetail();
-    }, 2000);
+    load();
+    const t = setInterval(load, 2500);
+    return () => clearInterval(t);
+  }, [load]);
 
-    return () => clearInterval(interval);
-  }, [id, incident?.status]);
-
-  const handleDecision = async (decision: boolean) => {
-    setActionLoading(true);
+  const decide = async (approved: boolean) => {
+    setDeciding(true);
     try {
-      const updated = await approveIncident(id, decision);
-      setIncident(updated);
-    } catch (err: any) {
-      setError(err.message || "Failed to update incident approval state.");
+      setIncident(await approveIncident(id, approved));
+    } catch (e: any) {
+      setError(e.message);
     } finally {
-      setActionLoading(false);
+      setDeciding(false);
     }
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-[#030408] flex items-center justify-center text-slate-400 font-mono">
+  /* ── Loading ── */
+  if (loading) return (
+    <div style={{ background: 'var(--bg)', minHeight: '100vh' }}>
+      <NavBar />
+      <div className="flex items-center justify-center pt-40">
         <div className="flex flex-col items-center gap-4">
-          <RotateCw className="w-8 h-8 text-indigo-500 animate-spin" />
-          <span>Syncing Command Console...</span>
+          <div
+            className="w-14 h-14 rounded-2xl flex items-center justify-center"
+            style={{ background: 'rgba(59,130,246,0.1)', border: '1px solid rgba(59,130,246,0.2)' }}
+          >
+            <RotateCw className="w-7 h-7 animate-spin-icon" style={{ color: '#3B82F6' }} />
+          </div>
+          <p style={{ color: 'var(--text-2)' }}>Loading incident…</p>
         </div>
       </div>
-    );
-  }
+    </div>
+  );
 
-  if (!incident) {
-    return (
-      <div className="min-h-screen bg-[#030408] flex items-center justify-center text-slate-400 font-mono">
-        <div className="flex flex-col items-center gap-4 text-center max-w-md px-6">
-          <ShieldAlert className="w-12 h-12 text-red-500" />
-          <h2 className="text-xl font-bold text-white">Console Session Lost</h2>
-          <p className="text-xs text-slate-400">The incident record does not exist or the backend server cache was reset.</p>
-          <Link href="/" className="mt-4 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition-all">
-            Return to Registry
-          </Link>
+  /* ── Not found ── */
+  if (!incident) return (
+    <div style={{ background: 'var(--bg)', minHeight: '100vh' }}>
+      <NavBar />
+      <div className="flex items-center justify-center pt-40">
+        <div className="flex flex-col items-center gap-4 text-center max-w-sm px-6">
+          <ShieldAlert className="w-12 h-12" style={{ color: '#EF4444' }} />
+          <div>
+            <p className="text-lg font-bold mb-2" style={{ fontFamily: 'var(--font-display)' }}>Incident not found</p>
+            <p className="text-sm" style={{ color: 'var(--text-2)' }}>
+              {error || 'This incident no longer exists. The backend may have restarted and lost in-memory state.'}
+            </p>
+          </div>
+          <Link href="/dashboard" className="btn btn-primary btn-sm">← Back to Dashboard</Link>
         </div>
       </div>
-    );
-  }
+    </div>
+  );
 
-  const nodes = [
-    { name: 'Monitor Alert', id: 'monitor_node', label: 'Alert Ingested' },
-    { name: 'Research DB', id: 'research_node', label: 'RAG Analysis' },
-    { name: 'Synthesis RCA', id: 'synthesis_node', label: 'LLM Generation' },
-    { name: 'Approval Policy', id: 'approval_node', label: 'Human-in-the-Loop' },
-    { name: 'Action Execution', id: 'action_node', label: 'Remediation Run' }
-  ];
+  const isResolved = ['completed', 'rejected'].includes(incident.status);
+  const isPending  = incident.status === 'pending_approval';
 
-  const getNodeStatus = (nodeId: string) => {
-    const status = incident.status;
-    const current = incident.current_node;
-
-    if (status === 'completed' && nodeId === 'action_node') return 'success';
-    if (status === 'rejected' && nodeId === 'action_node') return 'rejected';
-
-    if (nodeId === current) {
-      if (status === 'pending_approval') return 'active-warn';
-      return 'active';
-    }
-
-    // Nodes sequence order checks
-    const order = ['monitor_node', 'research_node', 'synthesis_node', 'approval_node', 'action_node'];
-    const currentIndex = order.indexOf(current);
-    const targetIndex = order.indexOf(nodeId);
-
-    // If approval node is bypassed / incident rejected
-    if (status === 'rejected' && targetIndex >= order.indexOf('action_node')) {
-      return 'rejected';
-    }
-
-    if (targetIndex < currentIndex || status === 'completed') {
-      return 'completed';
-    }
-
-    return 'pending';
-  };
+  /* ── Severity colours ── */
+  const sevColor = incident.severity === 'CRITICAL' ? '#EF4444' : '#F59E0B';
 
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* Top Header */}
-      <header className="border-b border-white/5 bg-slate-950/30 backdrop-blur-md sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <Link href="/" className="p-2 -ml-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 transition-all">
-              <ChevronLeft className="w-5 h-5" />
+    <div style={{ background: 'var(--bg)', minHeight: '100vh', color: 'var(--text)', fontFamily: 'var(--font-body)' }}>
+      <NavBar />
+
+      <div className="max-w-7xl mx-auto px-6 py-8">
+
+        {/* ── Breadcrumb / header ── */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
+          <div className="flex items-center gap-3">
+            <Link href="/dashboard" className="btn btn-ghost btn-sm">
+              <ChevronLeft className="w-4 h-4" /> Dashboard
             </Link>
-            <div className="h-4 w-px bg-white/10"></div>
+            <span style={{ color: 'var(--text-3)' }}>/</span>
+            <span className="text-sm" style={{ color: 'var(--text-2)', fontFamily: 'var(--font-mono)' }}>
+              #{id.substring(0, 8)}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span
+              className="badge"
+              style={{
+                background: `${sevColor}15`,
+                color: sevColor,
+                borderColor: `${sevColor}30`,
+              }}
+            >
+              {incident.severity}
+            </span>
+            <span
+              className="badge badge-zinc"
+              style={{ fontFamily: 'var(--font-mono)', fontSize: 11 }}
+            >
+              {incident.service}
+            </span>
+          </div>
+        </div>
+
+        {/* ── Alert summary banner ── */}
+        <div
+          className="rounded-2xl p-5 mb-6"
+          style={{ background: 'rgba(239,68,68,0.07)', border: '1px solid rgba(239,68,68,0.2)' }}
+        >
+          <div className="flex items-start gap-4">
+            <ShieldAlert className="w-5 h-5 flex-shrink-0 mt-0.5" style={{ color: '#EF4444' }} />
             <div>
-              <div className="flex items-center gap-2">
-                <span className="font-extrabold text-lg text-white">Incident Command Console</span>
-                <span className="font-mono text-xs text-slate-500">#{incident.id.substring(0, 8)}</span>
-              </div>
+              <p className="font-semibold mb-1" style={{ color: 'var(--text)' }}>{incident.alert_title}</p>
+              <p className="text-sm" style={{ color: 'var(--text-2)' }}>{incident.alert_description}</p>
             </div>
           </div>
-          <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 uppercase tracking-widest font-mono">
-            {incident.service}
-          </span>
         </div>
-      </header>
 
-      {/* Workspace */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-8 flex flex-col gap-6">
-        
-        {/* Error Alert */}
+        {/* Error */}
         {error && (
-          <div className="p-4 bg-red-950/40 border border-red-500/30 rounded-xl text-red-300 text-sm flex items-center gap-3">
-            <AlertTriangle className="w-5 h-5 text-red-400 shrink-0" />
-            <span>{error}</span>
+          <div
+            className="p-4 rounded-xl mb-6 flex items-center gap-3 text-sm"
+            style={{ background: 'var(--red-dim)', border: '1px solid rgba(239,68,68,0.25)', color: '#FCA5A5' }}
+          >
+            <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+            {error}
           </div>
         )}
 
-        {/* Live Flow Timeline Banner */}
-        <div className="glass-panel rounded-2xl p-6 border-white/5 bg-slate-950/10 relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-64 h-64 bg-indigo-500/5 blur-3xl rounded-full"></div>
-          
-          <div className="flex items-center gap-2 mb-6">
-            <Activity className="w-4 h-4 text-indigo-400" />
-            <h2 className="text-sm font-extrabold tracking-wide text-slate-300 uppercase">LangGraph Execution Flow</h2>
-          </div>
-
-          {/* Node Grid representation */}
-          <div className="grid grid-cols-1 md:grid-cols-5 gap-4 relative">
-            {nodes.map((node, index) => {
-              const nodeStatus = getNodeStatus(node.id);
-              return (
-                <div key={node.id} className="relative flex flex-col items-center">
-                  
-                  {/* Visual Node */}
-                  <div className={`w-full p-4 rounded-xl border flex flex-col items-center justify-center text-center transition-all ${
-                    nodeStatus === 'completed' ? 'bg-emerald-950/20 border-emerald-500/30 text-emerald-300' :
-                    nodeStatus === 'success' ? 'bg-emerald-950/40 border-emerald-500/60 text-emerald-300 shadow-[0_0_15px_rgba(16,185,129,0.15)]' :
-                    nodeStatus === 'rejected' ? 'bg-red-950/20 border-red-900/50 text-red-400' :
-                    nodeStatus === 'active' ? 'bg-cyan-950/30 border-cyan-400 text-cyan-200 shadow-[0_0_15px_rgba(6,182,212,0.2)]' :
-                    nodeStatus === 'active-warn' ? 'bg-amber-950/30 border-amber-400 text-amber-200 shadow-[0_0_15px_rgba(245,158,11,0.2)]' :
-                    'bg-slate-900/10 border-white/5 text-slate-500'
-                  }`}>
-                    {/* Node symbol/icon */}
-                    <div className="mb-2">
-                      {nodeStatus === 'completed' || nodeStatus === 'success' ? (
-                        <Check className="w-5 h-5 text-emerald-400" />
-                      ) : nodeStatus === 'rejected' ? (
-                        <X className="w-5 h-5 text-red-500" />
-                      ) : nodeStatus === 'active' || nodeStatus === 'active-warn' ? (
-                        <Cpu className={`w-5 h-5 ${nodeStatus === 'active-warn' ? 'text-amber-400' : 'text-cyan-400'} animate-spin`} />
-                      ) : (
-                        <Clock className="w-5 h-5 text-slate-600" />
-                      )}
-                    </div>
-                    
-                    <span className="text-xs font-bold block">{node.name}</span>
-                    <span className="text-[10px] text-slate-400 mt-1 font-mono tracking-tight">{node.label}</span>
-                  </div>
-
-                  {/* Connecting Line to next node (for Desktop Layout) */}
-                  {index < 4 && (
-                    <div className="hidden md:block absolute top-1/2 -right-2 w-4 h-[1px] bg-white/10 z-0"></div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+        {/* ── Pipeline ── */}
+        <div className="mb-6">
+          <Pipeline incident={incident} />
         </div>
 
-        {/* 2 Column Details Workspace */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          
-          {/* Column 1 & 2: Alert Details, RAG Findings, RCA Synthesis */}
-          <div className="lg:col-span-2 flex flex-col gap-6">
-            
-            {/* Alert Payload Card */}
-            <div className="glass-panel rounded-2xl p-6 border-white/5">
-              <div className="flex items-center gap-2 mb-4">
-                <ShieldAlert className="w-5 h-5 text-red-500" />
-                <h2 className="text-sm font-extrabold uppercase tracking-wide text-slate-300">Raw Alert Telemetry</h2>
-              </div>
-              <div className="p-4 bg-slate-950/40 rounded-xl border border-white/5 font-mono text-xs">
-                <div className="flex flex-col gap-2">
-                  <div>
-                    <span className="text-slate-500">{"{"}</span>
-                  </div>
-                  <div className="pl-4">
-                    <span className="text-indigo-400">"alert_title"</span>: <span className="text-amber-300">"{incident.alert_title}"</span>,
-                  </div>
-                  <div className="pl-4">
-                    <span className="text-indigo-400">"description"</span>: <span className="text-amber-300">"{incident.alert_description}"</span>,
-                  </div>
-                  <div className="pl-4">
-                    <span className="text-indigo-400">"target_service"</span>: <span className="text-cyan-300">"{incident.service}"</span>,
-                  </div>
-                  <div className="pl-4">
-                    <span className="text-indigo-400">"severity"</span>: <span className="text-red-400">"{incident.severity}"</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500">{"}"}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* RAG Context Matched */}
-            <div className="glass-panel rounded-2xl p-6 border-white/5">
-              <div className="flex items-center gap-2 mb-4">
-                <BookOpen className="w-5 h-5 text-indigo-400" />
-                <h2 className="text-sm font-extrabold uppercase tracking-wide text-slate-300">Knowledge Graph Match (DataBrain RAG)</h2>
-              </div>
-              
-              {incident.similar_incidents && incident.similar_incidents.length > 0 ? (
-                <div className="flex flex-col gap-4">
-                  {incident.similar_incidents.map((past, idx) => (
-                    <div key={idx} className="p-4 bg-slate-950/20 border border-white/5 rounded-xl flex flex-col gap-2.5">
-                      <div className="flex justify-between items-start">
-                        <span className="text-xs font-bold text-slate-200">{past.title}</span>
-                        <span className="text-[9px] font-mono font-bold bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded">RAG Match #{idx+1}</span>
-                      </div>
-                      <p className="text-xs text-slate-400 leading-relaxed font-sans">{past.description}</p>
-                      
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-1.5 pt-3 border-t border-white/5 text-[11px] font-mono">
-                        <div>
-                          <span className="text-slate-500 font-bold">HISTORICAL RCA:</span>
-                          <p className="text-slate-300 mt-1 leading-relaxed font-sans">{past.rca}</p>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 font-bold">MITIGATION APPLIED:</span>
-                          <p className="text-slate-300 mt-1 leading-relaxed font-sans">{past.remediation_plan}</p>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="p-6 text-center text-xs text-slate-500 border border-dashed border-white/5 rounded-xl font-mono">
-                  {incident.status === 'triggered' ? 'Awaiting Monitor/RAG node retrieval step...' : 'No relevant historical incidents detected in local Qdrant collection.'}
-                </div>
-              )}
-            </div>
-
-            {/* RCA Synthesis */}
-            <div className="glass-panel rounded-2xl p-6 border-white/5">
-              <div className="flex items-center gap-2 mb-4">
-                <FileText className="w-5 h-5 text-indigo-400" />
-                <h2 className="text-sm font-extrabold uppercase tracking-wide text-slate-300">Generated Root Cause Analysis (RCA)</h2>
-              </div>
-
-              {incident.rca ? (
-                <div className="p-5 bg-indigo-950/5 border border-indigo-500/10 rounded-xl text-sm leading-relaxed prose prose-invert font-sans text-slate-300">
-                  <div className="whitespace-pre-line">{incident.rca}</div>
-                </div>
-              ) : (
-                <div className="p-8 text-center text-xs text-slate-500 border border-dashed border-white/5 rounded-xl font-mono">
-                  Waiting for RAG synthesis and LLM formulation node...
-                </div>
-              )}
-            </div>
-
-          </div>
-
-          {/* Column 3: HIL Approval and Remediation Action Console */}
-          <div className="flex flex-col gap-6">
-            
-            {/* Policy Approval Gate */}
-            {incident.status === 'pending_approval' && (
-              <motion.div 
-                initial={{ scale: 0.95, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                className="p-6 rounded-2xl bg-amber-500/5 border border-amber-500/20 shadow-[0_0_20px_rgba(245,158,11,0.05)]"
+        {/* ── APPROVAL GATE — most prominent ── */}
+        <AnimatePresence>
+          {isPending && (
+            <motion.div
+              initial={{ opacity: 0, scale: 0.97 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.97 }}
+              className="mb-6 rounded-2xl overflow-hidden"
+              style={{ border: '2px solid rgba(245,158,11,0.4)', boxShadow: '0 0 40px rgba(245,158,11,0.1)' }}
+            >
+              {/* Amber header */}
+              <div
+                className="px-6 py-4 flex items-center gap-3"
+                style={{ background: 'rgba(245,158,11,0.12)', borderBottom: '1px solid rgba(245,158,11,0.2)' }}
               >
-                <div className="flex items-center gap-2 text-amber-400 mb-3">
-                  <AlertTriangle className="w-5 h-5" />
-                  <h3 className="text-sm font-extrabold uppercase tracking-wider">Approval Required</h3>
+                <Clock className="w-5 h-5" style={{ color: '#F59E0B' }} />
+                <div>
+                  <p className="font-bold" style={{ color: '#FDE68A', fontFamily: 'var(--font-display)' }}>
+                    Waiting for your approval
+                  </p>
+                  <p className="text-xs mt-0.5" style={{ color: 'var(--text-2)' }}>
+                    The AI has a fix ready. Review it below and decide whether to apply it.
+                  </p>
                 </div>
-                <p className="text-xs text-slate-300 leading-relaxed mb-6 font-sans">
-                  The Incident Response Agent has triaged the alert and generated a remediation script. In accordance with corporate governance policies, administrative approval is required to run commands.
-                </p>
+              </div>
 
+              <div className="p-6" style={{ background: 'rgba(245,158,11,0.04)' }}>
+                {/* Proposed fix */}
                 {incident.suggested_action && (
                   <div className="mb-6">
-                    <span className="text-[10px] font-mono text-slate-500 font-bold block mb-1">PROPOSED COMMAND:</span>
-                    <pre className="p-3.5 bg-slate-950 rounded-xl border border-white/5 font-mono text-xs text-cyan-400 overflow-x-auto">
-                      <code>{incident.suggested_action}</code>
-                    </pre>
+                    <div className="flex items-center justify-between mb-2">
+                      <p
+                        className="text-xs font-bold uppercase tracking-widest"
+                        style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}
+                      >
+                        Proposed fix
+                      </p>
+                      <CopyBtn text={incident.suggested_action} />
+                    </div>
+                    <div className="terminal max-h-48 overflow-y-auto">
+                      <code className="whitespace-pre-wrap t-cyan">{incident.suggested_action}</code>
+                    </div>
                   </div>
                 )}
 
-                <div className="flex flex-col gap-2.5">
+                {/* Decision buttons */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
-                    disabled={actionLoading}
-                    onClick={() => handleDecision(true)}
-                    className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-extrabold text-xs tracking-wide transition-all shadow-[0_0_15px_rgba(79,70,229,0.3)] flex items-center justify-center gap-1.5"
+                    disabled={deciding}
+                    onClick={() => decide(true)}
+                    className="btn btn-approve py-4 text-base"
                   >
-                    {actionLoading ? "Processing..." : (
-                      <>
-                        <Check className="w-4 h-4" /> Approve & Execute Fix
-                      </>
-                    )}
+                    {deciding ? <><Loader2 className="w-4 h-4 animate-spin-icon" /> Processing…</> : <><Check className="w-5 h-5" /> Yes, apply this fix</>}
                   </button>
                   <button
-                    disabled={actionLoading}
-                    onClick={() => handleDecision(false)}
-                    className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-slate-300 border border-slate-700 font-extrabold text-xs tracking-wide transition-all flex items-center justify-center gap-1.5"
+                    disabled={deciding}
+                    onClick={() => decide(false)}
+                    className="btn btn-reject py-4 text-base"
                   >
-                    <X className="w-4 h-4" /> Reject Remediation
+                    <X className="w-5 h-5" /> No, skip this fix
                   </button>
                 </div>
-              </motion.div>
-            )}
+                <p className="text-xs text-center mt-3" style={{ color: 'var(--text-3)' }}>
+                  If you reject, the incident stays open and no changes are made.
+                </p>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-            {/* Simulated Execution Console Output */}
-            {(incident.status === 'completed' || incident.status === 'rejected' || incident.status === 'approved') && (
-              <div className="glass-panel rounded-2xl p-6 border-white/5 flex flex-col gap-4">
-                <div className="flex items-center gap-2 text-indigo-400">
-                  <Terminal className="w-4 h-4" />
-                  <h3 className="text-sm font-extrabold uppercase tracking-wider">Action Remediation Log</h3>
+        {/* ── Two column body ── */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+          {/* ── Main content (2/3) ── */}
+          <div className="lg:col-span-2 flex flex-col gap-5">
+
+            {/* RAG Matches */}
+            <div className="card">
+              <div
+                className="px-6 py-4 flex items-center justify-between"
+                style={{ borderBottom: '1px solid var(--border)' }}
+              >
+                <div className="flex items-center gap-2">
+                  <BookOpen className="w-4 h-4" style={{ color: '#06B6D4' }} />
+                  <h2 className="text-sm font-bold" style={{ fontFamily: 'var(--font-display)' }}>
+                    Similar past incidents found
+                  </h2>
                 </div>
+                {incident.similar_incidents?.length > 0 && (
+                  <span className="badge badge-blue">{incident.similar_incidents.length} matches</span>
+                )}
+              </div>
+              <div className="p-6">
+                {incident.similar_incidents?.length > 0 ? (
+                  <div className="flex flex-col gap-4">
+                    {incident.similar_incidents.map((past, idx) => (
+                      <div
+                        key={idx}
+                        className="rounded-xl p-4"
+                        style={{ background: 'rgba(6,182,212,0.05)', border: '1px solid rgba(6,182,212,0.15)' }}
+                      >
+                        <div className="flex items-center justify-between mb-2">
+                          <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>{past.title}</p>
+                          <span
+                            className="badge"
+                            style={{ background: 'rgba(6,182,212,0.1)', color: '#67E8F9', borderColor: 'rgba(6,182,212,0.2)', fontSize: 10 }}
+                          >
+                            Match #{idx + 1}
+                          </span>
+                        </div>
+                        <p className="text-xs mb-3 leading-relaxed" style={{ color: 'var(--text-2)' }}>{past.description}</p>
+                        <div
+                          className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3"
+                          style={{ borderTop: '1px solid rgba(6,182,212,0.1)' }}
+                        >
+                          <div>
+                            <p className="text-[10px] font-bold uppercase tracking-widest mb-1.5" style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>Root cause was</p>
+                            <p className="text-xs leading-relaxed" style={{ color: 'var(--text-2)' }}>{past.rca}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-bold uppercase tracking-widest mb-1.5" style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>Fix that worked</p>
+                            <p className="text-xs leading-relaxed" style={{ color: 'var(--text-2)' }}>{past.remediation_plan}</p>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div
+                    className="text-center py-8 rounded-xl border border-dashed text-sm"
+                    style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}
+                  >
+                    {incident.status === 'triggered'
+                      ? 'Research agent is currently searching…'
+                      : 'No similar past incidents found in the knowledge base.'}
+                  </div>
+                )}
+              </div>
+            </div>
 
-                <div className="p-4 bg-slate-950 rounded-xl border border-white/5 font-mono text-[11px] leading-relaxed text-slate-300 min-h-[150px] overflow-y-auto whitespace-pre-wrap">
-                  {incident.status === 'approved' ? (
-                    <div className="flex items-center gap-2 text-cyan-400">
-                      <RotateCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>Applying hot patch configuration changes...</span>
+            {/* AI Diagnosis (RCA) */}
+            <div className="card">
+              <div
+                className="px-6 py-4 flex items-center justify-between"
+                style={{ borderBottom: '1px solid var(--border)' }}
+              >
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4" style={{ color: '#8B5CF6' }} />
+                  <h2 className="text-sm font-bold" style={{ fontFamily: 'var(--font-display)' }}>
+                    AI Diagnosis (Root Cause Analysis)
+                  </h2>
+                </div>
+                {incident.rca && <CopyBtn text={incident.rca} />}
+              </div>
+              <div className="p-6">
+                {incident.rca ? (
+                  <div
+                    className="rounded-xl p-5"
+                    style={{ background: 'rgba(139,92,246,0.05)', border: '1px solid rgba(139,92,246,0.15)' }}
+                  >
+                    <RCABlock text={incident.rca} />
+                  </div>
+                ) : (
+                  <div
+                    className="text-center py-10 rounded-xl border border-dashed"
+                    style={{ borderColor: 'var(--border)' }}
+                  >
+                    <Loader2 className="w-6 h-6 animate-spin-icon mx-auto mb-2" style={{ color: 'var(--text-3)' }} />
+                    <p className="text-sm" style={{ color: 'var(--text-3)' }}>
+                      Waiting for AI to generate diagnosis…
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Remediation output */}
+            {isResolved && (
+              <div className="card">
+                <div
+                  className="px-6 py-4 flex items-center justify-between"
+                  style={{ borderBottom: '1px solid var(--border)' }}
+                >
+                  <div className="flex items-center gap-2">
+                    <div className="flex gap-1.5">
+                      <span className="w-3 h-3 rounded-full" style={{ background: '#FF5F57' }} />
+                      <span className="w-3 h-3 rounded-full" style={{ background: '#FFBD2E' }} />
+                      <span className="w-3 h-3 rounded-full" style={{ background: '#28C840' }} />
                     </div>
-                  ) : (
-                    incident.remediation_log || "No log generated."
-                  )}
+                    <Terminal className="w-4 h-4 ml-1" style={{ color: '#52525B' }} />
+                    <span className="text-sm font-bold" style={{ fontFamily: 'var(--font-display)' }}>
+                      Execution Log
+                    </span>
+                  </div>
+                  <span
+                    className="badge"
+                    style={{
+                      background: incident.status === 'completed' ? 'var(--green-dim)' : 'rgba(255,255,255,0.05)',
+                      color: incident.status === 'completed' ? '#86EFAC' : 'var(--text-2)',
+                      borderColor: incident.status === 'completed' ? 'rgba(34,197,94,0.3)' : 'var(--border)',
+                    }}
+                  >
+                    Exit {incident.status === 'completed' ? '0 — OK' : '1 — Skipped'}
+                  </span>
                 </div>
-
-                <div className="text-[10px] text-slate-500 flex justify-between font-mono">
-                  <span>Target: AWS / Kubernetes Cluster 1</span>
-                  <span>Exit Code: {incident.status === 'completed' ? '0' : '1'}</span>
+                <div className="p-5">
+                  <div className="terminal min-h-[120px] max-h-64 overflow-y-auto whitespace-pre-wrap">
+                    {incident.remediation_log || 'No log output.'}
+                  </div>
                 </div>
               </div>
             )}
-
-            {/* Static proposed action if not in approval state */}
-            {incident.status !== 'pending_approval' && incident.suggested_action && (
-              <div className="glass-panel rounded-2xl p-6 border-white/5 flex flex-col gap-3">
-                <span className="text-[10px] font-mono text-slate-500 font-bold block">REMEDIATION TARGET PLAN:</span>
-                <pre className="p-3.5 bg-slate-950 rounded-xl border border-white/5 font-mono text-xs text-cyan-400 overflow-x-auto whitespace-pre-wrap leading-relaxed">
-                  <code>{incident.suggested_action}</code>
-                </pre>
-              </div>
-            )}
-
           </div>
 
-        </div>
+          {/* ── Sidebar (1/3) ── */}
+          <div className="flex flex-col gap-5">
 
-      </main>
+            {/* Status card */}
+            <div className="card p-5">
+              <p className="text-xs font-bold uppercase tracking-widest mb-3" style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>
+                Incident Status
+              </p>
+              {incident.status === 'completed' ? (
+                <div className="text-center py-4">
+                  <CheckCircle2 className="w-10 h-10 mx-auto mb-2" style={{ color: '#22C55E' }} />
+                  <p className="font-bold mb-0.5" style={{ fontFamily: 'var(--font-display)', color: '#86EFAC' }}>Fixed!</p>
+                  <p className="text-xs" style={{ color: 'var(--text-2)' }}>AI successfully applied the fix and verified service health.</p>
+                </div>
+              ) : incident.status === 'rejected' ? (
+                <div className="text-center py-4">
+                  <X className="w-10 h-10 mx-auto mb-2 p-2 rounded-full" style={{ color: '#FCA5A5', background: 'var(--red-dim)' }} />
+                  <p className="font-bold mb-0.5" style={{ fontFamily: 'var(--font-display)', color: 'var(--text)' }}>Skipped</p>
+                  <p className="text-xs" style={{ color: 'var(--text-2)' }}>You chose not to apply the fix. The service may still need manual attention.</p>
+                </div>
+              ) : isPending ? (
+                <div className="text-center py-4">
+                  <Clock className="w-10 h-10 mx-auto mb-2" style={{ color: '#F59E0B', animation: 'pulse-slow 2s ease-in-out infinite' }} />
+                  <p className="font-bold mb-0.5" style={{ fontFamily: 'var(--font-display)', color: '#FDE68A' }}>Needs your OK</p>
+                  <p className="text-xs" style={{ color: 'var(--text-2)' }}>Review the proposed fix above and approve or reject it.</p>
+                </div>
+              ) : (
+                <div className="text-center py-4">
+                  <Loader2 className="w-10 h-10 mx-auto mb-2 animate-spin-icon" style={{ color: '#3B82F6' }} />
+                  <p className="font-bold mb-0.5" style={{ fontFamily: 'var(--font-display)', color: 'var(--text)' }}>AI working…</p>
+                  <p className="text-xs" style={{ color: 'var(--text-2)' }}>The AI agents are actively investigating this incident.</p>
+                </div>
+              )}
+            </div>
+
+            {/* Metadata */}
+            <div className="card p-5">
+              <p className="text-xs font-bold uppercase tracking-widest mb-3" style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>
+                Details
+              </p>
+              <div className="flex flex-col gap-2.5 text-sm">
+                {[
+                  { label: 'Incident ID', value: `#${id.substring(0, 8)}`, mono: true },
+                  { label: 'Service', value: incident.service, mono: true },
+                  { label: 'Severity', value: incident.severity, color: sevColor },
+                  { label: 'Created', value: incident.created_at ? formatRelativeTime(incident.created_at) : '—', mono: true },
+                  { label: 'Last update', value: incident.updated_at ? formatRelativeTime(incident.updated_at) : '—', mono: true },
+                ].map(({ label, value, color, mono }) => (
+                  <div key={label} className="flex justify-between items-center gap-2">
+                    <span style={{ color: 'var(--text-2)' }}>{label}</span>
+                    <span
+                      className="text-right truncate"
+                      style={{
+                        color: color || 'var(--text)',
+                        fontFamily: mono ? 'var(--font-mono)' : 'inherit',
+                        fontSize: mono ? 11 : 14,
+                      }}
+                    >
+                      {value}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Timeline */}
+            {incident.timeline?.length > 0 && (
+              <div className="card p-5">
+                <p className="text-xs font-bold uppercase tracking-widest mb-4" style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>
+                  Activity Timeline
+                </p>
+                <div className="relative flex flex-col gap-0">
+                  <div
+                    className="absolute left-[10px] top-2 bottom-2 w-px"
+                    style={{ background: 'var(--border)' }}
+                  />
+                  {incident.timeline.map((entry, idx) => {
+                    const isLast = idx === incident.timeline.length - 1;
+                    return (
+                      <motion.div
+                        key={idx}
+                        initial={{ opacity: 0, x: -8 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ delay: idx * 0.06 }}
+                        className="flex gap-4 pb-4 last:pb-0 relative"
+                      >
+                        <div
+                          className="w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0 relative z-10 mt-0.5"
+                          style={{
+                            background: isLast ? 'rgba(59,130,246,0.2)' : 'var(--surface-2)',
+                            border: `1.5px solid ${isLast ? '#3B82F6' : 'var(--border)'}`,
+                          }}
+                        >
+                          {isLast ? (
+                            <span
+                              className="w-2 h-2 rounded-full"
+                              style={{ background: '#3B82F6', animation: 'pulse-slow 2s ease-in-out infinite' }}
+                            />
+                          ) : (
+                            <Check className="w-2.5 h-2.5" style={{ color: '#22C55E' }} />
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0 pt-0.5">
+                          <p className="text-xs leading-relaxed" style={{ color: 'var(--text-2)' }}>
+                            {entry.message}
+                          </p>
+                          <p
+                            className="text-[10px] mt-1"
+                            style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}
+                          >
+                            {formatRelativeTime(entry.timestamp)}
+                          </p>
+                        </div>
+                      </motion.div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* If not pending, show proposed fix in sidebar */}
+            {!isPending && incident.suggested_action && (
+              <div className="card">
+                <div
+                  className="px-5 py-4 flex items-center justify-between"
+                  style={{ borderBottom: '1px solid var(--border)' }}
+                >
+                  <div className="flex items-center gap-2">
+                    <Zap className="w-4 h-4" style={{ color: '#8B5CF6' }} />
+                    <span className="text-sm font-bold" style={{ fontFamily: 'var(--font-display)' }}>Fix Plan</span>
+                  </div>
+                  <CopyBtn text={incident.suggested_action} />
+                </div>
+                <div className="p-4">
+                  <div className="terminal max-h-40 overflow-y-auto whitespace-pre-wrap t-cyan" style={{ fontSize: 11 }}>
+                    {incident.suggested_action}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

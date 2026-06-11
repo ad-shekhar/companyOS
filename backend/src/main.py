@@ -1,5 +1,6 @@
 import logging
 import uuid
+import datetime
 from contextlib import asynccontextmanager
 from typing import Dict, Any, List
 from fastapi import FastAPI, HTTPException, BackgroundTasks
@@ -8,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from src.database.vector_db import vector_db
 from src.agents.incident_agent import incident_graph
+from src.config import settings
 
 # Configure logging
 logging.basicConfig(
@@ -16,8 +18,11 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# In-memory store for tracking active incidents (in a real production app, this would use Postgres/SQLite file)
+# In-memory store for tracking active incidents
 active_incidents: Dict[str, Dict[str, Any]] = {}
+
+def _now_iso() -> str:
+    return datetime.datetime.utcnow().isoformat() + "Z"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -33,20 +38,20 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="CompanyOS Agentic Incident Response API",
     description="Backend service for automated incident response with human-in-the-loop validation.",
-    version="1.0.0",
+    version="2.0.0",
     lifespan=lifespan
 )
 
 # Enable CORS for frontend integration
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], # For POC simplicity; restrict to specific domains in prod
+    allow_origins=["*"],  # For POC simplicity; restrict to specific domains in prod
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Models
+# --- Models ---
 class TriggerIncidentPayload(BaseModel):
     alert_title: str = Field(..., json_schema_extra={"example": "CRITICAL: Database connection pool exhausted on service: user-profile-service"})
     alert_description: str = Field(..., json_schema_extra={"example": "High rate of 500 internal server errors on user profile GET endpoints. Max pool size (100) exceeded."})
@@ -56,9 +61,47 @@ class TriggerIncidentPayload(BaseModel):
 class ApprovalPayload(BaseModel):
     approved: bool = Field(..., json_schema_extra={"example": True})
 
+
+# --- Health & System Status ---
+
 @app.get("/health")
 def health_check():
-    return {"status": "healthy", "service": "companyos-backend"}
+    return {"status": "healthy", "service": "companyos-backend", "timestamp": _now_iso()}
+
+@app.get("/api/v1/system/status")
+def system_status():
+    """Returns health of all system components: LLM, Vector DB, and active agent count."""
+    gemini_status = "configured" if settings.GEMINI_API_KEY else "missing_key"
+    
+    qdrant_status = "unknown"
+    try:
+        if vector_db.client:
+            vector_db.client.get_collections()
+            qdrant_status = "healthy"
+    except Exception as e:
+        qdrant_status = f"error: {str(e)[:60]}"
+
+    active_count = sum(
+        1 for inc in active_incidents.values()
+        if inc.get("status") not in ("completed", "rejected")
+    )
+    
+    return {
+        "timestamp": _now_iso(),
+        "gemini_api": gemini_status,
+        "vector_db": qdrant_status,
+        "total_incidents": len(active_incidents),
+        "active_incidents": active_count,
+        "resolved_incidents": len(active_incidents) - active_count,
+        "agents": [
+            {"id": "supervisor", "name": "Supervisor Agent", "state": "idle"},
+            {"id": "research", "name": "Research Agent (DataBrain RAG)", "state": "connected" if qdrant_status == "healthy" else "degraded"},
+            {"id": "executor", "name": "Action Executioner (SRE Agent)", "state": "enforcing_gate_policy"},
+        ]
+    }
+
+
+# --- Incidents ---
 
 @app.get("/api/v1/incidents")
 def list_incidents():
@@ -73,6 +116,7 @@ def get_incident(incident_id: str):
 @app.post("/api/v1/incidents/trigger")
 def trigger_incident(payload: TriggerIncidentPayload):
     incident_id = str(uuid.uuid4())
+    now = _now_iso()
     logger.info(f"Triggering incident {incident_id} - Alert: {payload.alert_title}")
     
     config = {"configurable": {"thread_id": incident_id}}
@@ -88,7 +132,10 @@ def trigger_incident(payload: TriggerIncidentPayload):
         "status": "triggered",
         "approved": None,
         "remediation_log": None,
-        "current_node": "monitor_node"
+        "current_node": "monitor_node",
+        "created_at": now,
+        "updated_at": now,
+        "timeline": []
     }
     
     # Store initial state
@@ -99,7 +146,7 @@ def trigger_incident(payload: TriggerIncidentPayload):
         for event in incident_graph.stream(initial_state, config=config, stream_mode="values"):
             # Update cache with latest state
             active_incidents[incident_id] = event
-            logger.info(f"Incident {incident_id} state updated: {event.get('status')} at {event.get('current_node')}")
+            logger.info(f"Incident {incident_id} state: {event.get('status')} at {event.get('current_node')}")
             
     except Exception as e:
         logger.error(f"Error running incident graph: {e}")
@@ -123,27 +170,42 @@ def approve_incident(incident_id: str, payload: ApprovalPayload):
     
     try:
         logger.info(f"Approving incident {incident_id} - Decision: {payload.approved}")
+        now = _now_iso()
         
         # 1. Update state in the checkpointer
         status = "approved" if payload.approved else "rejected"
+        
+        # Build timeline entry for approval
+        existing_timeline = incident.get("timeline", [])
+        decision_entry = {
+            "node": "approval_node",
+            "message": f"Operator {'approved' if payload.approved else 'rejected'} remediation action.",
+            "timestamp": now
+        }
+        new_timeline = existing_timeline + [decision_entry]
+        
         incident_graph.update_state(
             config, 
             {
                 "approved": payload.approved, 
                 "status": status,
-                "current_node": "approval_node"
+                "current_node": "approval_node",
+                "updated_at": now,
+                "timeline": new_timeline
             }
         )
         
-        # Update local cache to reflect approval state before resuming
+        # Update local cache
         active_incidents[incident_id]["approved"] = payload.approved
         active_incidents[incident_id]["status"] = status
         active_incidents[incident_id]["current_node"] = "approval_node"
+        active_incidents[incident_id]["updated_at"] = now
+        active_incidents[incident_id]["timeline"] = new_timeline
 
         # 2. Resume execution by passing None
         for event in incident_graph.stream(None, config=config, stream_mode="values"):
             active_incidents[incident_id] = event
-            logger.info(f"Incident {incident_id} state updated after approval: {event.get('status')} at {event.get('current_node')}")
+            logger.info(f"Incident {incident_id} post-approval: {event.get('status')} at {event.get('current_node')}")
 
     except Exception as e:
         logger.error(f"Error resuming incident graph: {e}")
