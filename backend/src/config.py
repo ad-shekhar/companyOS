@@ -17,9 +17,18 @@ class Settings(BaseSettings):
     # Integrations
     SLACK_WEBHOOK_URL: str = ""
     SLACK_BOT_TOKEN: str = ""
+    SLACK_TEAM_ID: str = ""
     GITHUB_TOKEN: str = ""
     GITHUB_ORG: str = ""
     PAGERDUTY_KEY: str = ""
+    
+    # Jira Integration
+    JIRA_API_TOKEN: str = ""
+    JIRA_EMAIL: str = ""
+    JIRA_DOMAIN: str = ""
+    
+    # Prometheus Integration (100% Free & Open Source)
+    PROMETHEUS_URL: str = "http://localhost:9090"
     
     # Persistence
     SQLITE_DB_PATH: str = "./companyos.db"

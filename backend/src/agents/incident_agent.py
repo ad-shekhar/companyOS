@@ -8,6 +8,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.messages import SystemMessage, HumanMessage
 from src.config import settings
 from src.database.vector_db import vector_db
+from src.connectors.hub import connector_hub
 
 logger = logging.getLogger(__name__)
 
@@ -97,36 +98,21 @@ def research_node(state: IncidentState) -> Dict[str, Any]:
 # ─── Node 3: Enrichment (GitHub context) ─────────────────────────────────────
 
 def enrichment_node(state: IncidentState) -> Dict[str, Any]:
-    """Optionally enriches the incident with GitHub issue context."""
-    logger.info(f"[{state['id']}] Enrichment Node: Fetching external context.")
-    github_context = ""
+    """Optionally enriches the incident with external connector contexts (GitHub, Jira, Slack, Datadog)."""
+    logger.info(f"[{state['id']}] Enrichment Node: Fetching external context from Connector Hub.")
+    
+    service = state.get("service", "unknown")
+    alert_title = state.get("alert_title", "")
+    alert_description = state.get("alert_description", "")
+    
+    res = connector_hub.fetch_all_context(service, alert_title, alert_description)
+    github_context = res.get("markdown", "")
+    configured_count = res.get("configured_count", 0)
+    total_count = res.get("total_count", 0)
+    
+    msg = f"Connector Hub enrichment completed: queried {total_count} systems ({configured_count} configured credentials)."
+    logger.info(f"[{state['id']}] {msg}")
 
-    if settings.GITHUB_TOKEN and settings.GITHUB_ORG:
-        try:
-            service = state["service"].replace("-service", "").replace("-", " ")
-            query = f"{service} {state['alert_title'][:40]} in:title,body state:open"
-            url = f"https://api.github.com/search/issues?q={httpx.QueryParams({'q': query})}&per_page=3"
-            resp = httpx.get(
-                url,
-                headers={
-                    "Authorization": f"Bearer {settings.GITHUB_TOKEN}",
-                    "Accept": "application/vnd.github+json",
-                },
-                timeout=8
-            )
-            if resp.status_code == 200:
-                items = resp.json().get("items", [])
-                if items:
-                    github_context = "**Related GitHub Issues:**\n"
-                    for item in items[:3]:
-                        github_context += f"- [{item['title']}]({item['html_url']}) [{item['state']}]\n"
-                    logger.info(f"[{state['id']}] Found {len(items)} GitHub issues.")
-        except Exception as e:
-            logger.warning(f"[{state['id']}] GitHub enrichment failed (non-blocking): {e}")
-
-    msg = (
-        f"GitHub enrichment: {'Found related issues.' if github_context else 'No GitHub token configured or no matching issues found.'}"
-    )
     return {
         "github_context": github_context,
         "current_node": "enrichment_node",

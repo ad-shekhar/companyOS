@@ -18,6 +18,7 @@ from src.config import settings
 from src.routers import brain as brain_router
 from src.routers import integrations as integrations_router
 from src.routers import analytics as analytics_router
+from src.routers import mocks as mocks_router
 
 # Configure logging
 logging.basicConfig(
@@ -124,6 +125,7 @@ app.add_middleware(
 app.include_router(brain_router.router)
 app.include_router(integrations_router.router)
 app.include_router(analytics_router.router)
+app.include_router(mocks_router.router)
 
 
 # ─── Models ───────────────────────────────────────────────────────────────────
