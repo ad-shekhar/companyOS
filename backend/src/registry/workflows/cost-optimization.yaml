@@ -1,0 +1,30 @@
+workflow:
+  id: cost-optimization
+  name: Orphaned Cloud Resource Cleanup
+  description: Scan for unattached EBS volumes/ElastiCache clusters and request operator approval to terminate them.
+  trigger_rule:
+    source: prometheus-alert
+    event_match: "OrphanedResourceDetected"
+  
+  steps:
+    - name: monitor_node
+      action: parse_trigger_payload
+    - name: enrichment_node
+      connectors:
+        - name: prometheus
+          query: "aws_ebs_volume_attachment_status == 0"
+    - name: research_node
+      search_collections:
+        - cost_memory
+        - knowledge_brain
+    - name: synthesis_node
+      prompt_template: |
+        Analyze these unattached storage resources. Compute potential monthly cost savings.
+        Provide a step-by-step cleanup plan.
+    - name: human_gate
+      require_approval: true
+      conditions:
+        - min_confidence: 90
+          auto_approve: false
+    - name: action_node
+      execution_script: "aws ec2 delete-volume --volume-id ${target_entity}"

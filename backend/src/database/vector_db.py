@@ -95,6 +95,7 @@ class VectorDB:
         """Initialize both collections and seed incidents if needed."""
         self._ensure_collection(self.incidents_collection)
         self._ensure_collection(self.brain_collection)
+        self._ensure_collection("negative_signals")
 
         # Check if incidents are already seeded
         count = self.client.count(self.incidents_collection).count
@@ -203,6 +204,53 @@ class VectorDB:
         except Exception as e:
             logger.error(f"Error searching vector DB: {e}")
             return []
+
+    def ingest_rejection(
+        self,
+        alert_title: str,
+        service: str,
+        rejected_action: str,
+        rejection_reason: str
+    ):
+        """Vectorize the rejected action and store in negative_signals collection."""
+        try:
+            import datetime
+            point_id = str(uuid.uuid4())
+            text_to_embed = f"Alert: {alert_title}\nService: {service}\nRejected Action: {rejected_action}\nRejection Reason: {rejection_reason}"
+            vector = self.embeddings.embed_query(text_to_embed)
+            payload = {
+                "alert_title": alert_title,
+                "service": service,
+                "rejected_action": rejected_action,
+                "rejection_reason": rejection_reason,
+                "created_at": datetime.datetime.utcnow().isoformat() + "Z"
+            }
+            self.client.upsert(
+                collection_name="negative_signals",
+                points=[PointStruct(id=point_id, vector=vector, payload=payload)]
+            )
+            logger.info(f"Successfully ingested rejection vector into negative_signals for service {service}.")
+        except Exception as e:
+            logger.error(f"Failed to ingest rejection to Qdrant negative_signals: {e}")
+
+    def search_similar_rejections(self, alert_description: str, limit: int = 3) -> List[Dict[str, Any]]:
+        """Search similar rejections in the negative_signals collection."""
+        try:
+            vector = self.embeddings.embed_query(alert_description)
+            resp = self.client.query_points(
+                collection_name="negative_signals",
+                query=vector,
+                limit=limit,
+                with_payload=True,
+            )
+            results = []
+            for h in resp.points:
+                results.append({**h.payload, "_score": h.score})
+            return results
+        except Exception as e:
+            logger.error(f"Error searching negative signals: {e}")
+            return []
+
 
     # ─── Knowledge Brain Ingestion ────────────────────────────────────────────
 

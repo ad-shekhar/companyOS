@@ -5,6 +5,7 @@ from src.connectors.github import GitHubConnector
 from src.connectors.jira import JiraConnector
 from src.connectors.slack import SlackConnector
 from src.connectors.prometheus import PrometheusConnector
+from src.connectors.datadog import DatadogConnector
 
 logger = logging.getLogger(__name__)
 
@@ -14,7 +15,8 @@ class ConnectorHub:
             GitHubConnector(),
             JiraConnector(),
             SlackConnector(),
-            PrometheusConnector()
+            PrometheusConnector(),
+            DatadogConnector()
         ]
 
     def fetch_all_context(self, service: str, alert_title: str, alert_description: str) -> Dict[str, Any]:
