@@ -18,8 +18,8 @@ def integration_status():
     """Returns which integrations are configured and their status."""
     return {
         "slack": {
-            "configured": bool(settings.SLACK_WEBHOOK_URL),
-            "type": "webhook" if settings.SLACK_WEBHOOK_URL else "not_configured",
+            "configured": bool(settings.SLACK_WEBHOOK_URL or settings.SLACK_BOT_TOKEN),
+            "type": "bot_token" if settings.SLACK_BOT_TOKEN else "webhook" if settings.SLACK_WEBHOOK_URL else "not_configured",
             "description": "Post incident notifications to Slack channels",
         },
         "github": {
