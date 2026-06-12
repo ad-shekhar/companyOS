@@ -61,6 +61,10 @@ def test_slack(payload: SlackTestPayload):
                     chan_id = target_chan["id"]
                     chan_name = target_chan["name"]
                     
+                    # Join the channel first to ensure the bot has permission to post
+                    join_url = "https://slack.com/api/conversations.join"
+                    httpx.post(join_url, headers=headers, json={"channel": chan_id}, timeout=8)
+                    
                     post_url = "https://slack.com/api/chat.postMessage"
                     post_resp = httpx.post(
                         post_url,
