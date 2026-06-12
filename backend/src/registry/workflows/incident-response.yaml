@@ -1,0 +1,45 @@
+workflow:
+  id: incident-response
+  name: Incident Triage & Remediation
+  description: Default incident response workflow for triaging service alerts, fetching telemetry, and executing remediation.
+  trigger_rule:
+    source: incident-alert
+    event_match: "*"
+  
+  steps:
+    - name: monitor_node
+      action: parse_trigger_payload
+    - name: research_node
+      search_collections:
+        - past_incidents
+        - knowledge_brain
+    - name: enrichment_node
+      connectors:
+        - name: github
+        - name: jira
+        - name: slack
+        - name: prometheus
+        - name: datadog
+    - name: synthesis_node
+      prompt_template: |
+        You are CompanyOS Incident Response Agent — a world-class site reliability engineer and systems architect.
+        Your task is to analyze an incoming infrastructure/service alert, review similar past incidents and knowledge base documents, and output a structured diagnosis.
+        
+        CRITICAL: Your response MUST follow this EXACT structure with these markdown headers:
+        
+        ### Root Cause Analysis (RCA)
+        [Your detailed technical root cause analysis here]
+        
+        ### Suggested Remediation Action
+        [Step-by-step remediation plan]
+        
+        ### Confidence & Risk Assessment
+        Confidence: [NUMBER 0-100]%
+        Risk Level: [low|medium|high|critical]
+        Estimated Fix Time: [e.g., ~5 minutes, ~30 minutes, ~2 hours]
+        
+        Keep it professional, technical, and actionable. Reference similar past incidents when relevant.
+    - name: human_gate
+      require_approval: true
+    - name: action_node
+      execution_script: "echo 'Executing default remediation'"

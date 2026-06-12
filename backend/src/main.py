@@ -5,7 +5,7 @@ import json
 import asyncio
 import aiosqlite
 from contextlib import asynccontextmanager
-from typing import Dict, Any, List, AsyncGenerator
+from typing import Dict, Any, List, AsyncGenerator, Optional
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
@@ -40,7 +40,7 @@ def _now_iso() -> str:
 # ─── SQLite Persistence ───────────────────────────────────────────────────────
 
 async def init_db():
-    """Create incidents table if it doesn't exist."""
+    """Create incidents table, decision_memory, and property graph tables if they don't exist."""
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("""
             CREATE TABLE IF NOT EXISTS incidents (
@@ -50,8 +50,47 @@ async def init_db():
                 updated_at TEXT NOT NULL
             )
         """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS decision_memory (
+                decision_id TEXT PRIMARY KEY,
+                run_id TEXT NOT NULL,
+                workflow_id TEXT NOT NULL,
+                operator_id TEXT NOT NULL,
+                suggested_action TEXT NOT NULL,
+                decision_type TEXT NOT NULL,
+                rejection_reason TEXT,
+                confidence_score INTEGER,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (run_id) REFERENCES incidents(id)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS graph_nodes (
+                node_id TEXT PRIMARY KEY,
+                node_type TEXT NOT NULL,
+                node_name TEXT NOT NULL,
+                properties TEXT
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS graph_edges (
+                source_id TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                relationship_type TEXT NOT NULL,
+                properties TEXT,
+                PRIMARY KEY (source_id, target_id, relationship_type),
+                FOREIGN KEY (source_id) REFERENCES graph_nodes(node_id) ON DELETE CASCADE,
+                FOREIGN KEY (target_id) REFERENCES graph_nodes(node_id) ON DELETE CASCADE
+            )
+        """)
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_decisions_workflow ON decision_memory(workflow_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_decisions_type ON decision_memory(decision_type)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_edges_source ON graph_edges(source_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_edges_target ON graph_edges(target_id)")
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_nodes_type ON graph_nodes(node_type)")
         await db.commit()
-    logger.info("SQLite incidents database initialized.")
+    logger.info("SQLite database, memory tables, and graph tables initialized.")
+
 
 
 async def persist_incident(incident: Dict[str, Any]):
@@ -71,6 +110,43 @@ async def persist_incident(incident: Dict[str, Any]):
             await db.commit()
     except Exception as e:
         logger.error(f"Failed to persist incident {incident.get('id', '?')}: {e}")
+
+
+async def persist_decision(
+    run_id: str,
+    workflow_id: str,
+    operator_id: str,
+    suggested_action: str,
+    decision_type: str,
+    rejection_reason: Optional[str],
+    confidence_score: int
+):
+    """Log an operator approval or rejection decision to SQLite decision_memory table."""
+    try:
+        decision_id = str(uuid.uuid4())
+        now = _now_iso()
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute("""
+                INSERT INTO decision_memory (
+                    decision_id, run_id, workflow_id, operator_id, suggested_action,
+                    decision_type, rejection_reason, confidence_score, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                decision_id,
+                run_id,
+                workflow_id,
+                operator_id,
+                suggested_action,
+                decision_type,
+                rejection_reason,
+                confidence_score,
+                now
+            ))
+            await db.commit()
+        logger.info(f"Persisted decision {decision_id} ({decision_type}) for run {run_id}")
+    except Exception as e:
+        logger.error(f"Failed to persist decision for run {run_id}: {e}")
+
 
 
 async def load_incidents_from_db():
@@ -94,6 +170,14 @@ async def lifespan(app: FastAPI):
     logger.info("Starting up CompanyOS backend...")
     await init_db()
     await load_incidents_from_db()
+    
+    # Seed property graph DB (Sync wrapper/execution)
+    try:
+        from src.database.graph_db import seed_graph_db
+        seed_graph_db(DB_PATH)
+    except Exception as e:
+        logger.error(f"Failed to seed property graph DB: {e}")
+        
     analytics_router.set_incident_store(active_incidents)
     try:
         vector_db.setup_and_seed()
@@ -102,6 +186,7 @@ async def lifespan(app: FastAPI):
         logger.error(f"Failed to setup vector database: {e}")
     yield
     logger.info("Shutting down CompanyOS backend...")
+
 
 
 # ─── FastAPI App ──────────────────────────────────────────────────────────────
@@ -139,6 +224,9 @@ class TriggerIncidentPayload(BaseModel):
 
 class ApprovalPayload(BaseModel):
     approved: bool = Field(..., example=True)
+    operator_id: Optional[str] = Field("operator-1", example="operator-1")
+    rejection_reason: Optional[str] = Field(None, example="Database is not the bottleneck; downstream cache is failing.")
+
 
 
 # ─── Health & System Status ───────────────────────────────────────────────────
@@ -214,6 +302,26 @@ async def trigger_incident(payload: TriggerIncidentPayload):
     config = {"configurable": {"thread_id": incident_id}}
     initial_state = {
         "id": incident_id,
+        "run_id": incident_id,
+        "workflow_id": "incident-response",
+        "target_entity": payload.service,
+        "event_payload": {
+            "alert_title": payload.alert_title,
+            "alert_description": payload.alert_description,
+            "service": payload.service,
+            "severity": payload.severity
+        },
+        "context_data": {},
+        "context_markdown": "",
+        "similar_records": [],
+        "similar_rejections": [],
+
+        "analysis_report": "",
+        "suggested_actions": [{"action": "Remediation plan to be determined by AI"}],
+        "approved_actions": [],
+        "execution_logs": [],
+        
+        # Legacy/Incident triage specific fields
         "alert_title": payload.alert_title,
         "alert_description": payload.alert_description,
         "service": payload.service,
@@ -266,6 +374,32 @@ async def approve_incident(incident_id: str, payload: ApprovalPayload):
     status = "approved" if payload.approved else "rejected"
 
     logger.info(f"Processing decision for incident {incident_id}: approved={payload.approved}")
+
+    suggested_action = incident.get("suggested_action") or (
+        incident.get("suggested_actions")[0].get("action")
+        if incident.get("suggested_actions") else "Restart service"
+    )
+
+    # Persist decision to SQLite DB
+    await persist_decision(
+        run_id=incident_id,
+        workflow_id=incident.get("workflow_id", "incident-response"),
+        operator_id=payload.operator_id or "operator-1",
+        suggested_action=suggested_action,
+        decision_type="APPROVED" if payload.approved else "REJECTED",
+        rejection_reason=payload.rejection_reason,
+        confidence_score=incident.get("confidence_score", 0)
+    )
+
+    if not payload.approved:
+        # Ingest rejection vector into Qdrant negative_signals collection
+        vector_db.ingest_rejection(
+            alert_title=incident.get("alert_title", "Unknown Alert"),
+            service=incident.get("service", "unknown-service"),
+            rejected_action=suggested_action,
+            rejection_reason=payload.rejection_reason or "No reason provided."
+        )
+
 
     existing_timeline = incident.get("timeline", [])
     decision_entry = {
@@ -377,3 +511,23 @@ async def stream_incident(incident_id: str, request: Request):
             retries += 1
 
     return EventSourceResponse(event_generator())
+
+
+# ─── Workflows Registry ───────────────────────────────────────────────────────
+
+@app.get("/api/v1/workflows", tags=["workflows"])
+def list_workflows():
+    """Retrieve all loaded declarative workflows from registry."""
+    from src.registry import workflow_registry
+    return workflow_registry.list_workflows()
+
+
+@app.get("/api/v1/workflows/{workflow_id}", tags=["workflows"])
+def get_workflow(workflow_id: str):
+    """Retrieve details of a specific workflow."""
+    from src.registry import workflow_registry
+    wf = workflow_registry.get_workflow(workflow_id)
+    if not wf:
+        raise HTTPException(status_code=404, detail="Workflow not found")
+    return wf
+

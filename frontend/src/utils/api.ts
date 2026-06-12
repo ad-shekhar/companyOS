@@ -89,6 +89,9 @@ export interface IntegrationStatus {
   slack: { configured: boolean; type: string; description: string };
   github: { configured: boolean; org: string; description: string };
   pagerduty: { configured: boolean; description: string };
+  jira: { configured: boolean; description: string };
+  prometheus: { configured: boolean; description: string };
+  datadog: { configured: boolean; description: string };
 }
 
 export interface AnalyticsData {
@@ -146,11 +149,20 @@ export async function triggerIncident(payload: TriggerPayload): Promise<Incident
   return res.json();
 }
 
-export async function approveIncident(id: string, approved: boolean): Promise<Incident> {
+export async function approveIncident(
+  id: string,
+  approved: boolean,
+  operatorId?: string,
+  rejectionReason?: string
+): Promise<Incident> {
   const res = await fetch(`${BASE_URL}/api/v1/incidents/${id}/approve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ approved }),
+    body: JSON.stringify({
+      approved,
+      operator_id: operatorId || 'operator-1',
+      rejection_reason: rejectionReason
+    }),
   });
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}));
@@ -237,6 +249,30 @@ export async function testSlackIntegration(message?: string): Promise<{ status: 
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ message: message || '👋 CompanyOS integration test!' }),
+  });
+  return res.json();
+}
+
+export async function testJiraIntegration(): Promise<{ status: string; message: string }> {
+  const res = await fetch(`${BASE_URL}/api/v1/integrations/jira/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  return res.json();
+}
+
+export async function testPrometheusIntegration(): Promise<{ status: string; message: string }> {
+  const res = await fetch(`${BASE_URL}/api/v1/integrations/prometheus/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  return res.json();
+}
+
+export async function testDatadogIntegration(): Promise<{ status: string; message: string }> {
+  const res = await fetch(`${BASE_URL}/api/v1/integrations/datadog/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
   });
   return res.json();
 }

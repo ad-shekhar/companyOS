@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import NavBar from '../../components/NavBar';
-import { fetchIntegrationStatus, testSlackIntegration, IntegrationStatus } from '../../utils/api';
+import { fetchIntegrationStatus, testSlackIntegration, testJiraIntegration, testPrometheusIntegration, testDatadogIntegration, IntegrationStatus } from '../../utils/api';
 
 // ─── Status Dot ───────────────────────────────────────────────────────────────
 function StatusDot({ configured }: { configured: boolean }) {
@@ -116,6 +116,12 @@ export default function IntegrationsPage() {
   const [loading, setLoading] = useState(true);
   const [slackTesting, setSlackTesting] = useState(false);
   const [slackResult, setSlackResult] = useState<{ status: string; message: string } | null>(null);
+  const [jiraTesting, setJiraTesting] = useState(false);
+  const [jiraResult, setJiraResult] = useState<{ status: string; message: string } | null>(null);
+  const [prometheusTesting, setPrometheusTesting] = useState(false);
+  const [prometheusResult, setPrometheusResult] = useState<{ status: string; message: string } | null>(null);
+  const [datadogTesting, setDatadogTesting] = useState(false);
+  const [datadogResult, setDatadogResult] = useState<{ status: string; message: string } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -151,8 +157,63 @@ export default function IntegrationsPage() {
     }
   };
 
+  const handleJiraTest = async () => {
+    setJiraTesting(true);
+    setJiraResult(null);
+    try {
+      const result = await testJiraIntegration();
+      setJiraResult(result);
+      if (result.status === 'success') {
+        showToast('✅ Jira integration active!');
+      }
+    } catch {
+      setJiraResult({ status: 'error', message: 'Failed to reach backend.' });
+    } finally {
+      setJiraTesting(false);
+    }
+  };
+
+  const handlePrometheusTest = async () => {
+    setPrometheusTesting(true);
+    setPrometheusResult(null);
+    try {
+      const result = await testPrometheusIntegration();
+      setPrometheusResult(result);
+      if (result.status === 'success') {
+        showToast('✅ Prometheus integration active!');
+      }
+    } catch {
+      setPrometheusResult({ status: 'error', message: 'Failed to reach backend.' });
+    } finally {
+      setPrometheusTesting(false);
+    }
+  };
+
+  const handleDatadogTest = async () => {
+    setDatadogTesting(true);
+    setDatadogResult(null);
+    try {
+      const result = await testDatadogIntegration();
+      setDatadogResult(result);
+      if (result.status === 'success') {
+        showToast('✅ Datadog integration active!');
+      }
+    } catch {
+      setDatadogResult({ status: 'error', message: 'Failed to reach backend.' });
+    } finally {
+      setDatadogTesting(false);
+    }
+  };
+
   const configuredCount = status
-    ? [status.slack.configured, status.github.configured, status.pagerduty.configured].filter(Boolean).length
+    ? [
+        status.slack.configured,
+        status.github.configured,
+        status.pagerduty.configured,
+        status.jira?.configured,
+        status.prometheus?.configured,
+        status.datadog?.configured
+      ].filter(Boolean).length
     : 0;
 
   return (
@@ -207,7 +268,7 @@ export default function IntegrationsPage() {
                 }}
               >
                 <StatusDot configured={configuredCount > 0} />
-                {configuredCount}/3 connected
+                {configuredCount}/6 connected
               </div>
             )}
             <button onClick={loadStatus} className="btn btn-ghost btn-sm" style={{ color: 'var(--text-3)' }}>
@@ -345,6 +406,147 @@ export default function IntegrationsPage() {
               )}
             </IntegrationCard>
 
+            {/* Jira */}
+            <IntegrationCard
+              icon="🎫"
+              name="Jira"
+              description="Link alerts to Jira Service Management. The Research and Enrichment Agents search JQL query results for active/recent tickets relating to the affected service, providing immediate assignee and priority metadata."
+              configured={status?.jira?.configured ?? false}
+              configKey="JIRA_API_TOKEN"
+              docUrl="https://developer.atlassian.com/cloud/jira/platform/basic-auth-for-rest-apis/"
+              accentColor="#0052CC"
+              features={[
+                'Search issues and service requests via JQL',
+                'Retrieve assignee, priority, and status logs',
+                'Identify active duplicates across platforms',
+                'Accelerate cross-functional communication',
+              ]}
+            >
+              {status?.jira?.configured && (
+                <div className="flex flex-col gap-3">
+                  <button
+                    onClick={handleJiraTest}
+                    disabled={jiraTesting}
+                    className="btn gap-2"
+                    style={{ background: '#0052CC', color: '#fff', fontWeight: 600, borderRadius: 10 }}
+                  >
+                    {jiraTesting ? (
+                      <><Loader2 className="w-4 h-4 animate-spin-icon" /> Testing…</>
+                    ) : (
+                      <><Send className="w-4 h-4" /> Test Connection</>
+                    )}
+                  </button>
+                  {jiraResult && (
+                    <div
+                      className="flex items-center gap-2 text-xs p-3 rounded-xl"
+                      style={{
+                        background: jiraResult.status === 'success' ? 'rgba(0,82,204,0.08)' : 'rgba(239,68,68,0.08)',
+                        border: `1px solid ${jiraResult.status === 'success' ? 'rgba(0,82,204,0.2)' : 'rgba(239,68,68,0.2)'}`,
+                        color: jiraResult.status === 'success' ? '#93C5FD' : '#FCA5A5',
+                      }}
+                    >
+                      {jiraResult.status === 'success' ? <CheckCircle2 className="w-3.5 h-3.5" style={{ color: '#0052CC' }} /> : <XCircle className="w-3.5 h-3.5" />}
+                      {jiraResult.message}
+                    </div>
+                  )}
+                </div>
+              )}
+            </IntegrationCard>
+
+            {/* Prometheus */}
+            <IntegrationCard
+              icon="🔥"
+              name="Prometheus"
+              description="Pull real-time performance telemetry. When a warning triggers, the connector queries CPU, memory usage, and HTTP request metrics to help isolate resource spikes and identify the root cause."
+              configured={status?.prometheus?.configured ?? false}
+              configKey="PROMETHEUS_URL"
+              docUrl="https://prometheus.io/docs/prometheus/latest/querying/api/"
+              accentColor="#E6522C"
+              features={[
+                'Instant performance telemetry snapshots',
+                'Resource utilisation (CPU/Memory) checks',
+                'HTTP request logs rate querying',
+                '100% Free, open-source setup',
+              ]}
+            >
+              {status?.prometheus?.configured && (
+                <div className="flex flex-col gap-3">
+                  <button
+                    onClick={handlePrometheusTest}
+                    disabled={prometheusTesting}
+                    className="btn gap-2"
+                    style={{ background: '#E6522C', color: '#fff', fontWeight: 600, borderRadius: 10 }}
+                  >
+                    {prometheusTesting ? (
+                      <><Loader2 className="w-4 h-4 animate-spin-icon" /> Testing…</>
+                    ) : (
+                      <><Send className="w-4 h-4" /> Test Connection</>
+                    )}
+                  </button>
+                  {prometheusResult && (
+                    <div
+                      className="flex items-center gap-2 text-xs p-3 rounded-xl"
+                      style={{
+                        background: prometheusResult.status === 'success' ? 'rgba(230,82,44,0.08)' : 'rgba(239,68,68,0.08)',
+                        border: `1px solid ${prometheusResult.status === 'success' ? 'rgba(230,82,44,0.2)' : 'rgba(239,68,68,0.2)'}`,
+                        color: prometheusResult.status === 'success' ? '#FDBA74' : '#FCA5A5',
+                      }}
+                    >
+                      {prometheusResult.status === 'success' ? <CheckCircle2 className="w-3.5 h-3.5" style={{ color: '#E6522C' }} /> : <XCircle className="w-3.5 h-3.5" />}
+                      {prometheusResult.message}
+                    </div>
+                  )}
+                </div>
+              )}
+            </IntegrationCard>
+
+            {/* Datadog */}
+            <IntegrationCard
+              icon="📊"
+              name="Datadog"
+              description="Pull enterprise metric graphs and alert logs. Integrate dashboards and telemetry tags directly into the AI triage flow to check service performance spikes instantly."
+              configured={status?.datadog?.configured ?? false}
+              configKey="DATADOG_API_KEY"
+              docUrl="https://docs.datadoghq.com/api/latest/"
+              accentColor="#632CA6"
+              features={[
+                'Outbound REST API metric snapshots',
+                'Retrieve active metric graph streams',
+                'Correlate system performance metrics',
+                'Dashboard metric snapshots embedding',
+              ]}
+            >
+              {status?.datadog?.configured && (
+                <div className="flex flex-col gap-3">
+                  <button
+                    onClick={handleDatadogTest}
+                    disabled={datadogTesting}
+                    className="btn gap-2"
+                    style={{ background: '#632CA6', color: '#fff', fontWeight: 600, borderRadius: 10 }}
+                  >
+                    {datadogTesting ? (
+                      <><Loader2 className="w-4 h-4 animate-spin-icon" /> Testing…</>
+                    ) : (
+                      <><Send className="w-4 h-4" /> Test Connection</>
+                    )}
+                  </button>
+                  {datadogResult && (
+                    <div
+                      className="flex items-center gap-2 text-xs p-3 rounded-xl"
+                      style={{
+                        background: datadogResult.status === 'success' ? 'rgba(99,44,166,0.08)' : 'rgba(239,68,68,0.08)',
+                        border: `1px solid ${datadogResult.status === 'success' ? 'rgba(99,44,166,0.2)' : 'rgba(239,68,68,0.2)'}`,
+                        color: datadogResult.status === 'success' ? '#C084FC' : '#FCA5A5',
+                      }}
+                    >
+                      {datadogResult.status === 'success' ? <CheckCircle2 className="w-3.5 h-3.5" style={{ color: '#632CA6' }} /> : <XCircle className="w-3.5 h-3.5" />}
+                      {datadogResult.message}
+                    </div>
+                  )}
+                </div>
+              )}
+            </IntegrationCard>
+
           </div>
         )}
 
@@ -353,9 +555,8 @@ export default function IntegrationsPage() {
           <p className="text-xs font-bold uppercase tracking-widest mb-4" style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>
             Coming soon
           </p>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {[
-              { icon: '📊', name: 'Datadog', desc: 'Auto-ingest metrics & alerts' },
               { icon: '🔍', name: 'Elasticsearch', desc: 'Log search during incidents' },
               { icon: '☸️', name: 'Kubernetes', desc: 'Direct pod operations' },
               { icon: '🌩️', name: 'AWS CloudWatch', desc: 'Cloud metric enrichment' },

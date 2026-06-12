@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     JIRA_EMAIL: str = ""
     JIRA_DOMAIN: str = ""
     
+    # Datadog Integration
+    DATADOG_API_KEY: str = ""
+    DATADOG_APP_KEY: str = ""
+    
     # Prometheus Integration (100% Free & Open Source)
     PROMETHEUS_URL: str = "http://localhost:9090"
     

@@ -16,7 +16,35 @@ logger = logging.getLogger(__name__)
 # ─── State Definition ─────────────────────────────────────────────────────────
 
 class IncidentState(TypedDict):
-    id: str
+    # Core Orchestration Metadata
+    id: str                              # Legacy ID mapping
+    run_id: str                          # Unique execution execution uuid
+    workflow_id: str                     # Identifier from registry (e.g. "incident-response")
+    status: str                          # triggered | active | pending_input | completed | failed
+    current_node: str                    # Active LangGraph node name
+    
+    # Target Context Entities
+    target_entity: str                   # Primary resource under triage
+    event_payload: Dict[str, Any]        # Raw trigger event payload
+    
+    # Unified Enrichment Store
+    context_data: Dict[str, Any]         # Structured outputs from Connector Hub queries
+    context_markdown: str                # Human-readable aggregated context for the LLM
+    similar_records: List[Dict[str, Any]]# Historic runs or runbook matches retrieved from Memory/RAG
+    similar_rejections: List[Dict[str, Any]] # Historic operator rejections matched in vector search
+
+    
+    # AI Reasoning Outputs
+    analysis_report: str                 # The AI's evaluation, root cause, or audit findings
+    suggested_actions: List[Dict[str, Any]] # Structured proposed tasks
+    confidence_score: int                # 0-100
+    risk_level: str                      # low | medium | high | critical
+    
+    # Execution & Human Gate
+    approved_actions: List[int]          # Indexes of approved actions
+    execution_logs: List[Dict[str, Any]] # Output of execution scripts or API calls
+    
+    # Backwards Compatibility / Incident Triage specific fields
     alert_title: str
     alert_description: str
     service: str
@@ -25,16 +53,12 @@ class IncidentState(TypedDict):
     github_context: str                  # Enrichment node output
     rca: str
     suggested_action: str
-    confidence_score: int                # 0-100, AI confidence in diagnosis
-    risk_level: str                      # low / medium / high / critical
-    estimated_fix_time: str             # "~5 minutes", "~2 hours", etc.
-    status: str
+    estimated_fix_time: str              # "~5 minutes", "~2 hours", etc.
     approved: Optional[bool]
     remediation_log: Optional[str]
-    current_node: str
     created_at: str
     updated_at: str
-    timeline: List[Dict[str, str]]
+    timeline: List[Dict[str, Any]]
 
 
 def _now_iso() -> str:
@@ -78,21 +102,26 @@ def research_node(state: IncidentState) -> Dict[str, Any]:
     similar = vector_db.search_similar_incidents(state['alert_description'], limit=3)
     brain_hits = [s for s in similar if s.get("_source_collection") == "brain"]
     incident_hits = [s for s in similar if s.get("_source_collection") == "incidents"]
+    rejections = vector_db.search_similar_rejections(state['alert_description'], limit=3)
 
     msg = (
         f"DataBrain dual-search complete: "
         f"{len(incident_hits)} historical incident match(es), "
-        f"{len(brain_hits)} knowledge brain document match(es)."
+        f"{len(brain_hits)} knowledge brain document match(es), "
+        f"{len(rejections)} historic operator rejection(s)."
     )
     logger.info(f"[{state['id']}] {msg}")
 
     return {
         "similar_incidents": similar,
+        "similar_rejections": rejections,
+        "similar_records": similar,
         "status": "researched",
         "current_node": "research_node",
         "updated_at": _now_iso(),
         "timeline": _append_timeline(state, "research_node", msg)
     }
+
 
 
 # ─── Node 3: Enrichment (GitHub context) ─────────────────────────────────────
@@ -139,7 +168,21 @@ def synthesis_node(state: IncidentState) -> Dict[str, Any]:
 
     github_ctx = state.get("github_context", "")
 
-    prompt_system = """You are CompanyOS Incident Response Agent — a world-class site reliability engineer and systems architect.
+    rejection_ctx = ""
+    rejections = state.get("similar_rejections", [])
+    if rejections:
+        rejection_ctx += "\n=== WARNING: PREVIOUSLY REJECTED ACTIONS ===\n"
+        for r in rejections:
+            rejection_ctx += (
+                f"- DO NOT suggest: '{r.get('rejected_action')}'\n"
+                f"  Reason for operator rejection: '{r.get('rejection_reason')}'\n"
+            )
+        rejection_ctx += "You must propose a DIFFERENT remediation action.\n"
+
+    from src.database.graph_db import get_incident_neighborhood
+    topology_ctx = get_incident_neighborhood(settings.SQLITE_DB_PATH, state.get("service", "unknown"))
+
+    prompt_system = f"""You are CompanyOS Incident Response Agent — a world-class site reliability engineer and systems architect.
 Your task is to analyze an incoming infrastructure/service alert, review similar past incidents and knowledge base documents, and output a structured diagnosis.
 
 CRITICAL: Your response MUST follow this EXACT structure with these markdown headers:
@@ -155,12 +198,14 @@ Confidence: [NUMBER 0-100]%
 Risk Level: [low|medium|high|critical]
 Estimated Fix Time: [e.g., ~5 minutes, ~30 minutes, ~2 hours]
 
-Keep it professional, technical, and actionable. Reference similar past incidents when relevant."""
+Keep it professional, technical, and actionable. Reference similar past incidents when relevant.{rejection_ctx}"""
 
     prompt_human = f"""Current Alert Title: {state['alert_title']}
 Current Alert Description: {state['alert_description']}
 Target Service: {state['service']}
 Severity: {state['severity']}
+
+{f"System Topology Context (Organizational Graph):{chr(10)}{topology_ctx}{chr(10)}" if topology_ctx else ""}
 
 Similar Past Incidents & Knowledge Base Context:
 {similar_context if similar_context else "No similar past incidents found in the knowledge graph."}
@@ -248,15 +293,25 @@ Generate the structured diagnosis:"""
 
 def _generate_fallback_synthesis(state: IncidentState):
     similars = state.get("similar_incidents", [])
-    if similars:
-        best = similars[0]
-        rca = f"Based on similarity to past incident: **{best.get('title', 'N/A')}**.\n\n"
-        rca += f"Analysis indicates a potential match in service `{state['service']}`. {best.get('rca', '')}"
-        action = f"Apply recommended remediation plan:\n{best.get('remediation_plan', best.get('content', 'No plan available.'))}"
+    rejections = state.get("similar_rejections", [])
+    rejected_actions = [r.get('rejected_action', '').strip().lower() for r in rejections]
+
+    best_remediation = None
+    for best in similars:
+        action = best.get('remediation_plan', best.get('content', ''))
+        # If it's not rejected
+        if not any(rejected in action.lower() for rejected in rejected_actions if rejected):
+            best_remediation = best
+            break
+
+    if best_remediation:
+        rca = f"Based on similarity to past incident: **{best_remediation.get('title', 'N/A')}**.\n\n"
+        rca += f"Analysis indicates a potential match in service `{state['service']}`. {best_remediation.get('rca', '')}"
+        action = f"Apply recommended remediation plan:\n{best_remediation.get('remediation_plan', best_remediation.get('content', 'No plan available.'))}"
     else:
         rca = (
             f"Primary alert triage completed. Service `{state['service']}` is experiencing anomalous behaviour "
-            f"causing a {state['severity']} alert. No historical matches found in DataBrain."
+            f"causing a {state['severity']} alert. No historical matches or alternative non-rejected matches found in DataBrain."
         )
         action = (
             f"1. Check logs for service `{state['service']}` using CompanyOS analytics.\n"
@@ -264,6 +319,7 @@ def _generate_fallback_synthesis(state: IncidentState):
             f"3. Verify resource limits in Kubernetes deployment manifest."
         )
     return rca, action
+
 
 
 # ─── Node 5: Action (Remediation Execution) ──────────────────────────────────

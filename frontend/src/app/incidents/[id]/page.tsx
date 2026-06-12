@@ -224,12 +224,295 @@ function RCABlock({ text }: { text: string }) {
   );
 }
 
+interface EnrichmentData {
+  github: string[];
+  jira: string[];
+  slack: string[];
+  telemetry: string[];
+}
+
+function parseEnrichment(text: string): EnrichmentData {
+  const data: EnrichmentData = { github: [], jira: [], slack: [], telemetry: [] };
+  if (!text) return data;
+
+  const lines = text.split('\n');
+  let currentSec: keyof EnrichmentData | null = null;
+
+  for (const line of lines) {
+    const clean = line.trim();
+    if (!clean) continue;
+
+    // Check for section transitions
+    if (clean.toLowerCase().includes('github issues')) {
+      currentSec = 'github';
+      continue;
+    } else if (clean.toLowerCase().includes('jira tickets')) {
+      currentSec = 'jira';
+      continue;
+    } else if (clean.toLowerCase().includes('slack discussion')) {
+      currentSec = 'slack';
+      continue;
+    } else if (clean.toLowerCase().includes('telemetry snapshots') || clean.toLowerCase().includes('metrics)')) {
+      currentSec = 'telemetry';
+      continue;
+    }
+
+    if (currentSec && clean.startsWith('- ')) {
+      data[currentSec].push(clean.substring(2));
+    }
+  }
+
+  return data;
+}
+
+function TelemetryPanel({ contextText }: { contextText: string }) {
+  const data = parseEnrichment(contextText);
+  const hasData = data.github.length > 0 || data.jira.length > 0 || data.slack.length > 0 || data.telemetry.length > 0;
+
+  if (!hasData) return null;
+
+  return (
+    <div className="card">
+      <div className="px-6 py-4 flex items-center justify-between" style={{ borderBottom: '1px solid var(--border)' }}>
+        <div className="flex items-center gap-2">
+          <Activity className="w-4 h-4" style={{ color: '#F59E0B' }} />
+          <h2 className="text-sm font-bold" style={{ fontFamily: 'var(--font-display)' }}>
+            DataBrain Telemetry & System Context
+          </h2>
+        </div>
+        <span className="badge badge-amber" style={{ fontSize: 10 }}>Enriched</span>
+      </div>
+      <div className="p-6 space-y-6">
+        
+        {/* Telemetry metrics grid */}
+        {data.telemetry.length > 0 && (
+          <div className="space-y-3">
+            <p className="text-[10px] font-bold uppercase tracking-wider font-mono" style={{ color: 'var(--text-3)' }}>
+              ⚡ Telemetry snapshots
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              {data.telemetry.map((item, idx) => {
+                const match = item.match(/\*\*(.*?)\*\*:\s*`(.*?)`/);
+                if (match) {
+                  const [, name, val] = match;
+                  const isWarning = val.toLowerCase().includes('warning') || val.toLowerCase().includes('critical') || parseFloat(val) > 85;
+                  const isNormal = val.toLowerCase().includes('normal') || val.toLowerCase().includes('pass') || (parseFloat(val) > 0 && parseFloat(val) < 60);
+                  
+                  return (
+                    <div 
+                      key={idx} 
+                      className="p-3.5 rounded-xl border flex flex-col justify-between"
+                      style={{ 
+                        background: 'rgba(255,255,255,0.02)', 
+                        borderColor: isWarning ? 'rgba(245,158,11,0.25)' : 'var(--border)'
+                      }}
+                    >
+                      <span className="text-[10px] uppercase font-bold truncate mb-1.5" style={{ color: 'var(--text-2)' }}>{name}</span>
+                      <code 
+                        className="text-base font-bold font-mono"
+                        style={{ 
+                          color: isWarning ? '#F59E0B' : isNormal ? '#22C55E' : 'var(--text)' 
+                        }}
+                      >
+                        {val}
+                      </code>
+                    </div>
+                  );
+                }
+                return (
+                  <div key={idx} className="p-3 rounded-xl text-xs" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                    {item}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* GitHub issues */}
+        {data.github.length > 0 && (
+          <div className="space-y-3">
+            <p className="text-[10px] font-bold uppercase tracking-wider font-mono" style={{ color: 'var(--text-3)' }}>
+              🐙 Associated GitHub Issues
+            </p>
+            <div className="flex flex-col gap-2.5">
+              {data.github.map((item, idx) => {
+                const match = item.match(/\[(.*?)\]\((.*?)\)\s*\[#(.*?)\]\s*\[(.*?)\]/);
+                if (match) {
+                  const [, title, url, num, state] = match;
+                  const isOpen = state.toLowerCase() === 'open';
+                  return (
+                    <a 
+                      key={idx}
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center justify-between p-3 rounded-xl border transition-colors hover:bg-[rgba(255,255,255,0.02)]"
+                      style={{ borderColor: 'var(--border)', background: 'rgba(139,92,246,0.03)' }}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="text-xs font-semibold px-2 py-0.5 rounded font-mono" style={{ background: 'rgba(255,255,255,0.08)', color: 'var(--text-2)' }}>
+                          #{num}
+                        </span>
+                        <span className="text-xs font-medium truncate" style={{ color: 'var(--text)' }}>
+                          {title}
+                        </span>
+                      </div>
+                      <span 
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${isOpen ? 'badge-red' : 'badge-zinc'}`}
+                      >
+                        {state}
+                      </span>
+                    </a>
+                  );
+                }
+                return (
+                  <div key={idx} className="text-xs p-3 rounded-xl" style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid var(--border)' }}>
+                    {item}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Jira Tickets */}
+        {data.jira.length > 0 && (
+          <div className="space-y-3">
+            <p className="text-[10px] font-bold uppercase tracking-wider font-mono" style={{ color: 'var(--text-3)' }}>
+              🎫 Related Jira Tickets
+            </p>
+            <div className="flex flex-col gap-2.5">
+              {data.jira.map((item, idx) => {
+                const match = item.match(/\[(.*?):\s*(.*?)\]\((.*?)\)\s*\|\s*Status:\s*\*(.*?)\*\s*\|\s*Assignee:\s*\*(.*?)\*/);
+                if (match) {
+                  const [, key, summary, url, status, assignee] = match;
+                  return (
+                    <a 
+                      key={idx}
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 rounded-xl border transition-colors hover:bg-[rgba(255,255,255,0.02)]"
+                      style={{ borderColor: 'var(--border)', background: 'rgba(59,130,246,0.03)' }}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 mb-1">
+                          <span className="text-[10px] font-bold font-mono tracking-wider text-blue-400">
+                            {key}
+                          </span>
+                          <span className="text-xs font-bold truncate" style={{ color: 'var(--text)' }}>
+                            {summary}
+                          </span>
+                        </div>
+                        <p className="text-[10px]" style={{ color: 'var(--text-3)' }}>
+                          Assignee: <span className="font-semibold" style={{ color: 'var(--text-2)' }}>{assignee}</span>
+                        </p>
+                      </div>
+                      <span className="badge badge-zinc text-[10px] uppercase font-bold self-start sm:self-center">
+                        {status}
+                      </span>
+                    </a>
+                  );
+                }
+                return (
+                  <div key={idx} className="text-xs p-3 rounded-xl" style={{ background: 'rgba(255,255,255,0.02)', border: '1px solid var(--border)' }}>
+                    {item}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Slack messages */}
+        {data.slack.length > 0 && (
+          <div className="space-y-3">
+            <p className="text-[10px] font-bold uppercase tracking-wider font-mono" style={{ color: 'var(--text-3)' }}>
+              💬 Recent Slack Discussion
+            </p>
+            <div className="flex flex-col gap-2.5">
+              {data.slack.map((item, idx) => {
+                const match = item.match(/\*\*(.*?)\*\*\s*\((.*?)\):\s*"(.*?)"/);
+                const matchLink = item.match(/\[\*\*(.*?)\*\*\s*in\s*#(.*?)\]\((.*?)\):\s*"(.*?)"/);
+                
+                let user = "User";
+                let detail = "";
+                let msg = item;
+                let url = "";
+
+                if (matchLink) {
+                  [, user, detail, url, msg] = matchLink;
+                  detail = `#${detail}`;
+                } else if (match) {
+                  [, user, detail, msg] = match;
+                }
+
+                const cardContent = (
+                  <div className="flex items-start gap-3">
+                    <div 
+                      className="w-7 h-7 rounded-lg flex items-center justify-center text-xs font-black text-white" 
+                      style={{ background: 'linear-gradient(135deg, #10B981, #059669)', fontFamily: 'var(--font-mono)' }}
+                    >
+                      {user.substring(0, 2).toUpperCase()}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className="text-xs font-bold" style={{ color: 'var(--text)' }}>{user}</span>
+                        <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded font-mono" style={{ background: 'rgba(255,255,255,0.05)', color: 'var(--text-3)' }}>
+                          {detail}
+                        </span>
+                      </div>
+                      <p className="text-xs italic leading-relaxed" style={{ color: 'var(--text-2)' }}>
+                        "{msg}"
+                      </p>
+                    </div>
+                  </div>
+                );
+
+                if (url) {
+                  return (
+                    <a 
+                      key={idx}
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block p-3.5 rounded-xl border transition-colors hover:bg-[rgba(255,255,255,0.02)]"
+                      style={{ borderColor: 'var(--border)', background: 'rgba(34,197,94,0.03)' }}
+                    >
+                      {cardContent}
+                    </a>
+                  );
+                }
+
+                return (
+                  <div 
+                    key={idx} 
+                    className="p-3.5 rounded-xl border"
+                    style={{ borderColor: 'var(--border)', background: 'rgba(34,197,94,0.03)' }}
+                  >
+                    {cardContent}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+      </div>
+    </div>
+  );
+}
+
 export default function IncidentDetailPage() {
   const { id } = useParams() as { id: string };
   const [incident, setIncident] = useState<Incident | null>(null);
   const [loading, setLoading] = useState(true);
   const [deciding, setDeciding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showRejectionForm, setShowRejectionForm] = useState(false);
+  const [rejectionReason, setRejectionReason] = useState('');
+  const [operatorId, setOperatorId] = useState('operator-1');
 
   const load = useCallback(async () => {
     try {
@@ -248,10 +531,11 @@ export default function IncidentDetailPage() {
     return () => clearInterval(t);
   }, [load]);
 
-  const decide = async (approved: boolean) => {
+  const decide = async (approved: boolean, reason?: string, opId?: string) => {
     setDeciding(true);
     try {
-      setIncident(await approveIncident(id, approved));
+      setIncident(await approveIncident(id, approved, opId || operatorId, reason));
+      setShowRejectionForm(false);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -415,25 +699,100 @@ export default function IncidentDetailPage() {
                 )}
 
                 {/* Decision buttons */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <button
-                    disabled={deciding}
-                    onClick={() => decide(true)}
-                    className="btn btn-approve py-4 text-base"
-                  >
-                    {deciding ? <><Loader2 className="w-4 h-4 animate-spin-icon" /> Processing…</> : <><Check className="w-5 h-5" /> Yes, apply this fix</>}
-                  </button>
-                  <button
-                    disabled={deciding}
-                    onClick={() => decide(false)}
-                    className="btn btn-reject py-4 text-base"
-                  >
-                    <X className="w-5 h-5" /> No, skip this fix
-                  </button>
-                </div>
-                <p className="text-xs text-center mt-3" style={{ color: 'var(--text-3)' }}>
-                  If you reject, the incident stays open and no changes are made.
-                </p>
+                {!showRejectionForm ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 animate-fade-in">
+                    <button
+                      disabled={deciding}
+                      onClick={() => decide(true)}
+                      className="btn btn-approve py-4 text-base"
+                    >
+                      {deciding ? <><Loader2 className="w-4 h-4 animate-spin-icon" /> Processing…</> : <><Check className="w-5 h-5" /> Yes, apply this fix</>}
+                    </button>
+                    <button
+                      disabled={deciding}
+                      onClick={() => setShowRejectionForm(true)}
+                      className="btn btn-reject py-4 text-base"
+                    >
+                      <X className="w-5 h-5" /> No, skip this fix
+                    </button>
+                  </div>
+                ) : (
+                  <div className="card-2 p-5 border border-red-500/25 bg-red-950/10 rounded-xl flex flex-col gap-4 animate-fade-up">
+                    <div>
+                      <h4 className="text-sm font-bold text-red-400 mb-1" style={{ fontFamily: 'var(--font-display)' }}>
+                        Operator Rejection Feedback
+                      </h4>
+                      <p className="text-xs" style={{ color: 'var(--text-2)' }}>
+                        Your feedback will be stored in SQLite and vectorized into the Qdrant negative learning loop. The agent will avoid proposing this specific remediation logic for similar future incidents.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>
+                        Operator ID
+                      </label>
+                      <input
+                        type="text"
+                        value={operatorId}
+                        onChange={(e) => setOperatorId(e.target.value)}
+                        className="px-3 py-2 rounded-lg text-sm focus:outline-none"
+                        style={{
+                          background: 'var(--surface-2)',
+                          border: '1px solid var(--border-2)',
+                          color: 'var(--text)',
+                        }}
+                        placeholder="operator-1"
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>
+                        Reason for Rejection
+                      </label>
+                      <textarea
+                        value={rejectionReason}
+                        onChange={(e) => setRejectionReason(e.target.value)}
+                        className="px-3 py-2 rounded-lg text-sm focus:outline-none min-h-[80px]"
+                        style={{
+                          background: 'var(--surface-2)',
+                          border: '1px solid var(--border-2)',
+                          color: 'var(--text)',
+                        }}
+                        placeholder="e.g., Downstream database is not the bottleneck; cache layer is overloaded."
+                        rows={3}
+                        required
+                      />
+                    </div>
+
+                    <div className="flex justify-end gap-2 mt-2">
+                      <button
+                        onClick={() => setShowRejectionForm(false)}
+                        className="btn btn-secondary py-2 px-4 text-xs"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        onClick={() => decide(false, rejectionReason, operatorId)}
+                        disabled={deciding || !rejectionReason.trim()}
+                        className="btn py-2 px-4 text-xs font-bold"
+                        style={{
+                          background: 'var(--red)',
+                          color: '#fff',
+                          opacity: deciding || !rejectionReason.trim() ? 0.5 : 1,
+                        }}
+                      >
+                        {deciding && <Loader2 className="w-3.5 h-3.5 animate-spin-icon" />}
+                        Confirm Rejection & Skip
+                      </button>
+                    </div>
+                  </div>
+                )}
+                
+                {!showRejectionForm && (
+                  <p className="text-xs text-center mt-3" style={{ color: 'var(--text-3)' }}>
+                    If you reject, the incident stays open and no changes are made.
+                  </p>
+                )}
               </div>
             </motion.div>
           )}
@@ -508,6 +867,9 @@ export default function IncidentDetailPage() {
                 )}
               </div>
             </div>
+
+            {/* Telemetry & System Context Card */}
+            <TelemetryPanel contextText={incident.github_context} />
 
             {/* AI Diagnosis (RCA) */}
             <div className="card">
