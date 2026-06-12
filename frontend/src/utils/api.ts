@@ -1,3 +1,5 @@
+// ─── Types ────────────────────────────────────────────────────────────────────
+
 export interface TimelineEntry {
   node: string;
   message: string;
@@ -10,6 +12,13 @@ export interface AgentInfo {
   state: string;
 }
 
+export interface BrainStats {
+  total_chunks: number;
+  total_documents: number;
+  incident_vectors: number;
+  collections_active: number;
+}
+
 export interface SystemStatus {
   timestamp: string;
   gemini_api: 'configured' | 'missing_key';
@@ -17,6 +26,12 @@ export interface SystemStatus {
   total_incidents: number;
   active_incidents: number;
   resolved_incidents: number;
+  brain_stats: BrainStats;
+  integrations: {
+    slack: boolean;
+    github: boolean;
+    pagerduty: boolean;
+  };
   agents: AgentInfo[];
 }
 
@@ -27,8 +42,12 @@ export interface Incident {
   service: string;
   severity: string;
   similar_incidents: SimilarIncident[];
+  github_context: string;
   rca: string;
   suggested_action: string;
+  confidence_score: number;
+  risk_level: string;
+  estimated_fix_time: string;
   status: 'triggered' | 'researched' | 'synthesized' | 'pending_approval' | 'approved' | 'rejected' | 'completed';
   approved: boolean | null;
   remediation_log: string | null;
@@ -40,11 +59,14 @@ export interface Incident {
 
 export interface SimilarIncident {
   title: string;
-  description: string;
-  rca: string;
-  remediation_plan: string;
-  service: string;
-  severity: string;
+  description?: string;
+  content?: string;
+  rca?: string;
+  remediation_plan?: string;
+  service?: string;
+  severity?: string;
+  _source_collection?: string;
+  _score?: number;
 }
 
 export interface TriggerPayload {
@@ -54,7 +76,44 @@ export interface TriggerPayload {
   severity: string;
 }
 
+export interface BrainDocument {
+  doc_id: string;
+  title: string;
+  source_type: string;
+  source_url: string;
+  total_chunks: number;
+  preview: string;
+}
+
+export interface IntegrationStatus {
+  slack: { configured: boolean; type: string; description: string };
+  github: { configured: boolean; org: string; description: string };
+  pagerduty: { configured: boolean; description: string };
+}
+
+export interface AnalyticsData {
+  summary: {
+    total_incidents: number;
+    completed: number;
+    rejected: number;
+    active: number;
+    pending_approval: number;
+    resolution_rate: number;
+    approval_rate: number;
+    mttr_seconds: number | null;
+    mttr_display: string;
+  };
+  severity_breakdown: Record<string, number>;
+  top_services: Array<{ service: string; total: number; resolved: number; severity_critical: number }>;
+  recent_incidents: Array<{ id: string; service: string; severity: string; status: string; created_at: string }>;
+  agent_performance: Record<string, { name: string; [key: string]: string | number | boolean | null | undefined }>;
+}
+
+// ─── Base URL ─────────────────────────────────────────────────────────────────
+
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8001';
+
+// ─── Core Incident API ────────────────────────────────────────────────────────
 
 export async function fetchSystemStatus(): Promise<SystemStatus> {
   const res = await fetch(`${BASE_URL}/api/v1/system/status`, { cache: 'no-store' });
@@ -82,7 +141,7 @@ export async function triggerIncident(payload: TriggerPayload): Promise<Incident
   });
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}));
-    throw new Error(errorData.detail || 'Failed to trigger incident');
+    throw new Error((errorData as { detail?: string }).detail || 'Failed to trigger incident');
   }
   return res.json();
 }
@@ -95,10 +154,94 @@ export async function approveIncident(id: string, approved: boolean): Promise<In
   });
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}));
-    throw new Error(errorData.detail || 'Failed to approve incident');
+    throw new Error((errorData as { detail?: string }).detail || 'Failed to approve incident');
   }
   return res.json();
 }
+
+// ─── Knowledge Brain API ──────────────────────────────────────────────────────
+
+export async function fetchBrainDocuments(): Promise<{ documents: BrainDocument[]; stats: BrainStats }> {
+  const res = await fetch(`${BASE_URL}/api/v1/brain/documents`, { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to fetch brain documents');
+  return res.json();
+}
+
+export async function ingestBrainText(payload: {
+  title: string;
+  content: string;
+  source_type?: string;
+  source_url?: string;
+}): Promise<{ status: string; message: string; doc_id: string; chunks: number }> {
+  const res = await fetch(`${BASE_URL}/api/v1/brain/ingest/text`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.detail || 'Failed to ingest text');
+  return data;
+}
+
+export async function ingestBrainUrl(payload: {
+  url: string;
+  title?: string;
+}): Promise<{ status: string; message: string; doc_id: string; chunks: number }> {
+  const res = await fetch(`${BASE_URL}/api/v1/brain/ingest/url`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.detail || 'Failed to ingest URL');
+  return data;
+}
+
+export async function ingestBrainFile(
+  file: File
+): Promise<{ status: string; message: string; doc_id: string; chunks: number }> {
+  const formData = new FormData();
+  formData.append('file', file);
+  const res = await fetch(`${BASE_URL}/api/v1/brain/ingest/file`, {
+    method: 'POST',
+    body: formData,
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.detail || 'Failed to ingest file');
+  return data;
+}
+
+export async function deleteBrainDocument(docId: string): Promise<void> {
+  const res = await fetch(`${BASE_URL}/api/v1/brain/documents/${docId}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error('Failed to delete document');
+}
+
+// ─── Analytics API ────────────────────────────────────────────────────────────
+
+export async function fetchAnalytics(): Promise<AnalyticsData> {
+  const res = await fetch(`${BASE_URL}/api/v1/analytics`, { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to fetch analytics');
+  return res.json();
+}
+
+// ─── Integrations API ─────────────────────────────────────────────────────────
+
+export async function fetchIntegrationStatus(): Promise<IntegrationStatus> {
+  const res = await fetch(`${BASE_URL}/api/v1/integrations/status`, { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to fetch integration status');
+  return res.json();
+}
+
+export async function testSlackIntegration(message?: string): Promise<{ status: string; message: string }> {
+  const res = await fetch(`${BASE_URL}/api/v1/integrations/slack/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: message || '👋 CompanyOS integration test!' }),
+  });
+  return res.json();
+}
+
+// ─── Utilities ────────────────────────────────────────────────────────────────
 
 export function formatRelativeTime(isoString: string): string {
   if (!isoString) return 'just now';
@@ -111,4 +254,18 @@ export function formatRelativeTime(isoString: string): string {
   if (diffMin < 60) return `${diffMin}m ago`;
   const diffHr = Math.floor(diffMin / 60);
   return `${diffHr}h ago`;
+}
+
+export function getSourceTypeIcon(sourceType: string): string {
+  const icons: Record<string, string> = {
+    url: '🌐',
+    pdf: '📄',
+    markdown: '📝',
+    text: '📋',
+    manual: '✍️',
+    runbook: '📖',
+    seeded_incident: '🔴',
+    file: '📁',
+  };
+  return icons[sourceType] ?? '📄';
 }

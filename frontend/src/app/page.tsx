@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import {
-  ArrowRight, ShieldAlert, Brain, CheckCircle2, Clock,
+  ArrowRight, Brain, CheckCircle2,
   Zap, Database, Lock, AlertTriangle, ChevronRight,
   Terminal, Activity, TrendingUp, Star
 } from 'lucide-react';
@@ -132,7 +132,6 @@ function DemoTerminal() {
         {DEMO_STEPS.map((step, idx) => {
           if (!visibleSteps.includes(idx)) return null;
           const c = COLOR_MAP[step.color];
-          const isLatest = idx === activeStep && idx === visibleSteps.length - 1;
 
           return (
             <div
