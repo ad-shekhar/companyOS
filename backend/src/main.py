@@ -177,7 +177,7 @@ def system_status():
         "resolved_incidents": len(active_incidents) - active_count,
         "brain_stats": brain_stats,
         "integrations": {
-            "slack": bool(settings.SLACK_WEBHOOK_URL),
+            "slack": bool(settings.SLACK_WEBHOOK_URL or settings.SLACK_BOT_TOKEN),
             "github": bool(settings.GITHUB_TOKEN),
             "pagerduty": bool(settings.PAGERDUTY_KEY),
         },
