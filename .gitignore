@@ -53,6 +53,14 @@ pnpm-debug.log*
 backend/qdrant_db/
 qdrant_storage/
 
+# SQLite database (runtime data)
+*.db
+*.sqlite
+*.sqlite3
+
+# Python cache
+*.pyc
+
 # IDEs
 .vscode/
 .idea/

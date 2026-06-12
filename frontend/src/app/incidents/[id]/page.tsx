@@ -6,7 +6,7 @@ import Link from 'next/link';
 import {
   ChevronLeft, Check, X, RotateCw, ShieldAlert, BookOpen,
   FileText, AlertTriangle, Terminal, CheckCircle2, Clock,
-  Activity, Copy, Loader2, ArrowRight, GitBranch, Zap
+  Activity, Copy, Loader2, ArrowRight, GitBranch, Zap, TrendingUp
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { fetchIncidentDetail, approveIncident, Incident, formatRelativeTime } from '../../../utils/api';
@@ -14,11 +14,12 @@ import NavBar from '../../../components/NavBar';
 
 /* ── Pipeline nodes ── */
 const PIPELINE_NODES = [
-  { id: 'monitor_node',   label: 'Alert Received',   name: 'Detect',    desc: 'Alert parsed',          color: '#EF4444' },
-  { id: 'research_node',  label: 'AI Researching',   name: 'Research',  desc: 'Historical search',     color: '#3B82F6' },
-  { id: 'synthesis_node', label: 'Diagnosis Ready',  name: 'Diagnose',  desc: 'AI generates fix plan', color: '#8B5CF6' },
-  { id: 'approval_node',  label: 'Your Approval',    name: 'Approve',   desc: 'You decide',            color: '#F59E0B' },
-  { id: 'action_node',    label: 'Fix Applied',       name: 'Fix',       desc: 'Remediation executed',  color: '#22C55E' },
+  { id: 'monitor_node',    label: 'Alert Received',   name: 'Detect',   desc: 'Alert parsed & classified', color: '#EF4444' },
+  { id: 'research_node',   label: 'AI Researching',   name: 'Research', desc: 'Dual-brain RAG search',     color: '#3B82F6' },
+  { id: 'enrichment_node', label: 'Enriching Context','name': 'Enrich', desc: 'GitHub & external context', color: '#06B6D4' },
+  { id: 'synthesis_node',  label: 'Diagnosis Ready',  name: 'Diagnose', desc: 'AI generates fix plan',     color: '#8B5CF6' },
+  { id: 'approval_node',   label: 'Your Approval',    name: 'Approve',  desc: 'You decide',                color: '#F59E0B' },
+  { id: 'action_node',     label: 'Fix Applied',      name: 'Fix',      desc: 'Remediation executed',      color: '#22C55E' },
 ];
 
 type NodeStatus = 'done' | 'active' | 'warn' | 'rejected' | 'waiting';
@@ -616,6 +617,77 @@ export default function IncidentDetailPage() {
                 </div>
               )}
             </div>
+
+            {/* AI Assessment */}
+            {(incident.confidence_score > 0 || incident.risk_level !== 'unknown') && (
+              <div className="card p-5">
+                <p className="text-xs font-bold uppercase tracking-widest mb-4" style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>
+                  AI Assessment
+                </p>
+                <div className="flex flex-col gap-4">
+                  {/* Confidence Score */}
+                  {incident.confidence_score > 0 && (
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className="text-xs" style={{ color: 'var(--text-2)' }}>Diagnosis confidence</span>
+                        <span
+                          className="text-xs font-bold"
+                          style={{
+                            color: incident.confidence_score >= 80 ? '#22C55E'
+                                 : incident.confidence_score >= 50 ? '#F59E0B' : '#EF4444'
+                          }}
+                        >
+                          {incident.confidence_score}%
+                        </span>
+                      </div>
+                      <div className="h-1.5 rounded-full" style={{ background: 'var(--surface-2)' }}>
+                        <div
+                          className="h-1.5 rounded-full"
+                          style={{
+                            width: `${incident.confidence_score}%`,
+                            background: incident.confidence_score >= 80 ? 'linear-gradient(90deg, #16A34A, #22C55E)'
+                                      : incident.confidence_score >= 50 ? 'linear-gradient(90deg, #D97706, #F59E0B)'
+                                      : 'linear-gradient(90deg, #DC2626, #EF4444)',
+                            transition: 'width 0.8s ease',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Risk Level */}
+                  {incident.risk_level && incident.risk_level !== 'unknown' && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs" style={{ color: 'var(--text-2)' }}>Risk level</span>
+                      <span
+                        className="text-xs font-bold px-2.5 py-1 rounded-full capitalize"
+                        style={{
+                          background: {
+                            critical: 'rgba(239,68,68,0.12)', high: 'rgba(245,158,11,0.12)',
+                            medium: 'rgba(59,130,246,0.12)', low: 'rgba(34,197,94,0.12)',
+                          }[incident.risk_level] ?? 'rgba(255,255,255,0.05)',
+                          color: {
+                            critical: '#FCA5A5', high: '#FDE68A', medium: '#93C5FD', low: '#86EFAC',
+                          }[incident.risk_level] ?? 'var(--text-2)',
+                        }}
+                      >
+                        {incident.risk_level}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* ETA */}
+                  {incident.estimated_fix_time && incident.estimated_fix_time !== 'unknown' && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs" style={{ color: 'var(--text-2)' }}>Estimated fix time</span>
+                      <span className="text-xs font-medium" style={{ color: '#F59E0B', fontFamily: 'var(--font-mono)' }}>
+                        {incident.estimated_fix_time}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Metadata */}
             <div className="card p-5">
