@@ -34,25 +34,72 @@ def integration_status():
     }
 
 
-@router.post("/slack/test", summary="Send a test message to configured Slack webhook")
+@router.post("/slack/test", summary="Send a test message to Slack via Webhook or Bot Token")
 def test_slack(payload: SlackTestPayload):
-    """Sends a test message to the configured Slack webhook URL."""
-    if not settings.SLACK_WEBHOOK_URL:
-        return {"status": "skipped", "message": "SLACK_WEBHOOK_URL not configured in backend/.env"}
+    """Sends a test message to a Slack channel using the Bot Token or Webhook."""
+    # 1. Try testing via Bot Token
+    if settings.SLACK_BOT_TOKEN:
+        try:
+            headers = {
+                "Authorization": f"Bearer {settings.SLACK_BOT_TOKEN}",
+                "Content-Type": "application/json; charset=utf-8"
+            }
+            # Fetch channels
+            list_url = "https://slack.com/api/conversations.list"
+            list_resp = httpx.get(list_url, headers=headers, timeout=8)
+            
+            if list_resp.status_code == 200 and list_resp.json().get("ok"):
+                channels = list_resp.json().get("channels", [])
+                if channels:
+                    # Pick first public channel, preferring common ones
+                    target_chan = channels[0]
+                    for chan in channels:
+                        if chan.get("name") in ("general", "random", "ops-alerts", "alerts"):
+                            target_chan = chan
+                            break
+                            
+                    chan_id = target_chan["id"]
+                    chan_name = target_chan["name"]
+                    
+                    post_url = "https://slack.com/api/chat.postMessage"
+                    post_resp = httpx.post(
+                        post_url,
+                        headers=headers,
+                        json={"channel": chan_id, "text": payload.message},
+                        timeout=8
+                    )
+                    
+                    if post_resp.status_code == 200 and post_resp.json().get("ok"):
+                        return {"status": "success", "message": f"Test message posted to #{chan_name}!"}
+                    else:
+                        err = post_resp.json().get("error", "unknown_error")
+                        return {"status": "error", "message": f"Post failed: {err}"}
+                else:
+                    return {"status": "error", "message": "No public channels found to post to."}
+            else:
+                err = list_resp.json().get("error", "unknown_error")
+                return {"status": "error", "message": f"List channels failed: {err}"}
+        except Exception as e:
+            logger.error(f"Slack Bot test failed: {e}")
+            return {"status": "error", "message": f"Slack Bot error: {str(e)}"}
 
-    try:
-        response = httpx.post(
-            settings.SLACK_WEBHOOK_URL,
-            json={"text": payload.message},
-            timeout=10
-        )
-        if response.status_code == 200:
-            return {"status": "success", "message": "Test message delivered to Slack!"}
-        else:
-            return {"status": "error", "message": f"Slack responded with status {response.status_code}"}
-    except Exception as e:
-        logger.error(f"Slack test failed: {e}")
-        return {"status": "error", "message": str(e)}
+    # 2. Fallback to Webhook
+    if settings.SLACK_WEBHOOK_URL:
+        try:
+            response = httpx.post(
+                settings.SLACK_WEBHOOK_URL,
+                json={"text": payload.message},
+                timeout=10
+            )
+            if response.status_code == 200:
+                return {"status": "success", "message": "Test message delivered to Slack Webhook!"}
+            else:
+                return {"status": "error", "message": f"Slack Webhook responded with status {response.status_code}"}
+        except Exception as e:
+            logger.error(f"Slack Webhook test failed: {e}")
+            return {"status": "error", "message": str(e)}
+
+    return {"status": "skipped", "message": "Neither SLACK_BOT_TOKEN nor SLACK_WEBHOOK_URL is configured."}
 
 
 @router.post("/pagerduty/test", summary="Test PagerDuty integration")
