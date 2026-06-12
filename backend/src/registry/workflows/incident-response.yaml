@@ -6,6 +6,31 @@ workflow:
     source: incident-alert
     event_match: "*"
   
+  safety_policy:
+    auto_execute: true
+    min_confidence: 90
+    max_risk_level: "low"
+    action_classes:
+      safe:
+        - "restart"
+        - "clear cache"
+        - "prune logs"
+        - "echo"
+      approval_required:
+        - "database"
+        - "rds"
+        - "delete-volume"
+        - "terminate"
+        - "iam"
+        - "policy"
+        - "revoke"
+        - "route"
+        - "iptables"
+      prohibited:
+        - "rm -rf"
+        - "drop database"
+        - "truncate table"
+
   steps:
     - name: monitor_node
       action: parse_trigger_payload

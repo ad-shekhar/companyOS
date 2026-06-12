@@ -402,6 +402,130 @@ def _send_slack_notification(state: IncidentState, resolved: bool):
         logger.warning(f"Slack notification failed (non-blocking): {e}")
 
 
+# ─── Node 4.5: Level 3 HiTL Gates & Routers ─────────────────────────────────
+
+def human_gate(state: IncidentState) -> Dict[str, Any]:
+    logger.info(f"[{state['id']}] Human Gate Node: Evaluating operator decision.")
+    if state.get("approved") is not None:
+        # Decision has been updated by human gate response, pass through
+        return {
+            "current_node": "human_gate",
+            "updated_at": _now_iso()
+        }
+    return {
+        "status": "pending_approval",
+        "current_node": "human_gate",
+        "updated_at": _now_iso(),
+        "timeline": _append_timeline(state, "human_gate", "Halted. Awaiting human operator approval.")
+    }
+
+def auto_approve_node(state: IncidentState) -> Dict[str, Any]:
+    logger.info(f"[{state['id']}] Auto-Approve Node: Auto-approving remediation action.")
+    return {
+        "approved": True,
+        "status": "approved",
+        "current_node": "auto_approve_node",
+        "updated_at": _now_iso(),
+        "timeline": _append_timeline(state, "auto_approve_node", "System auto-approved remediation action based on Level 3 HiTL policies. ✓")
+    }
+
+def route_after_synthesis(state: IncidentState) -> str:
+    # 1. Retrieve proposed remediation action
+    suggested_action = state.get("suggested_action", "")
+    suggested_action_lower = suggested_action.lower()
+    
+    # 2. Load policy from Registry
+    from src.registry import workflow_registry
+    workflow_id = state.get("workflow_id", "incident-response")
+    workflow_config = workflow_registry.get_workflow(workflow_id) or {}
+    safety_policy = workflow_config.get("safety_policy", {})
+    
+    action_classes = safety_policy.get("action_classes", {})
+    prohibited_patterns = action_classes.get("prohibited", ["rm -rf", "drop database"])
+    approval_required_patterns = action_classes.get("approval_required", ["database", "rds", "terminate", "iam"])
+    safe_patterns = action_classes.get("safe", ["restart", "clear cache", "prune logs", "echo"])
+    
+    # Check prohibited
+    for pattern in prohibited_patterns:
+        if pattern in suggested_action_lower:
+            logger.warning(f"[{state['id']}] Safety Violation: Prohibited pattern '{pattern}' detected in action: {suggested_action}")
+            return "human_gate_routing"
+            
+    # Check approval required
+    for pattern in approval_required_patterns:
+        if pattern in suggested_action_lower:
+            logger.info(f"[{state['id']}] Policy Gate: Proposed action contains sensitive keyword '{pattern}' requiring manual approval.")
+            return "human_gate_routing"
+            
+    # Check rejection history in Qdrant negative_signals
+    rejections = state.get("similar_rejections", [])
+    if rejections:
+        logger.info(f"[{state['id']}] History check: Found matching historical operator rejection. Bypassing auto-execution.")
+        return "human_gate_routing"
+        
+    # Check SQLite decision_memory table for past operator history for this service
+    import sqlite3
+    import json
+    has_past_approval = False
+    has_past_rejection = False
+    try:
+        from src.config import settings
+        with sqlite3.connect(settings.SQLITE_DB_PATH) as db:
+            cursor = db.cursor()
+            service_name = state.get('service', 'unknown')
+            logger.info(f"[{state['id']}] SQLite Query Join check: workflow_id={workflow_id}, service={service_name}")
+            cursor.execute(
+                "SELECT m.decision_type, i.data FROM decision_memory m JOIN incidents i ON m.run_id = i.id WHERE m.workflow_id = ?",
+                (workflow_id,)
+            )
+            rows = cursor.fetchall()
+            logger.info(f"[{state['id']}] SQLite joined rows count: {len(rows)}")
+            for row in rows:
+                dec_type = row[0]
+                try:
+                    inc_data = json.loads(row[1])
+                    if inc_data.get("service") == service_name:
+                        if dec_type == "REJECTED":
+                            has_past_rejection = True
+                        elif dec_type == "APPROVED":
+                            has_past_approval = True
+                except Exception as ex:
+                    logger.error(f"Error parsing incident data JSON in SQLite query: {ex}")
+            logger.info(f"[{state['id']}] SQLite memory: has_past_approval={has_past_approval}, has_past_rejection={has_past_rejection}")
+    except Exception as e:
+        logger.error(f"Failed to query past decision history in route_after_synthesis: {e}")
+        
+    if has_past_rejection:
+        logger.info(f"[{state['id']}] History check: Found past operator rejection in SQLite. Bypassing auto-execution.")
+        return "human_gate_routing"
+        
+    # Check if the action has ever been approved (if not, require at least 1 approval first)
+    if not has_past_approval:
+        logger.info(f"[{state['id']}] History check: No past operator approval found for this service. Bypassing auto-execution.")
+        return "human_gate_routing"
+        
+    # Standard LLM Confidence and Risk checks
+    confidence = state.get("confidence_score", 0)
+    risk = state.get("risk_level", "medium").lower()
+    auto_execute_allowed = safety_policy.get("auto_execute", False)
+    min_confidence = safety_policy.get("min_confidence", 90)
+    max_risk = safety_policy.get("max_risk_level", "low").lower()
+    
+    if auto_execute_allowed and confidence >= min_confidence and risk == max_risk:
+        # Check safe patterns
+        is_safe = False
+        for pattern in safe_patterns:
+            if pattern in suggested_action_lower:
+                is_safe = True
+                break
+        if is_safe:
+            logger.info(f"[{state['id']}] Conditional Router: Auto-executing (Confidence: {confidence}%, Risk: {risk})")
+            return "auto_approve_routing"
+            
+    logger.info(f"[{state['id']}] Conditional Router: Falling back to human gate.")
+    return "human_gate_routing"
+
+
 # ─── Build and Compile Graph ──────────────────────────────────────────────────
 
 workflow = StateGraph(IncidentState)
@@ -410,6 +534,8 @@ workflow.add_node("monitor_node", monitor_node)
 workflow.add_node("research_node", research_node)
 workflow.add_node("enrichment_node", enrichment_node)
 workflow.add_node("synthesis_node", synthesis_node)
+workflow.add_node("human_gate", human_gate)
+workflow.add_node("auto_approve_node", auto_approve_node)
 workflow.add_node("action_node", action_node)
 
 workflow.set_entry_point("monitor_node")
@@ -417,12 +543,25 @@ workflow.set_entry_point("monitor_node")
 workflow.add_edge("monitor_node", "research_node")
 workflow.add_edge("research_node", "enrichment_node")
 workflow.add_edge("enrichment_node", "synthesis_node")
-workflow.add_edge("synthesis_node", "action_node")
+
+# Route dynamically based on safety policy checks
+workflow.add_conditional_edges(
+    "synthesis_node",
+    route_after_synthesis,
+    {
+        "auto_approve_routing": "auto_approve_node",
+        "human_gate_routing": "human_gate"
+    }
+)
+
+workflow.add_edge("auto_approve_node", "action_node")
+workflow.add_edge("human_gate", "action_node")
 workflow.add_edge("action_node", END)
 
 memory = MemorySaver()
 
 incident_graph = workflow.compile(
     checkpointer=memory,
-    interrupt_before=["action_node"]  # Human-in-the-loop gate
+    interrupt_before=["human_gate"]  # Level 3 gate: pauses before human_gate
 )
+

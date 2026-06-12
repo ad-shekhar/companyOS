@@ -1,0 +1,42 @@
+workflow:
+  id: test-workflow
+  name: Safe Auto-Execution Test
+  description: Test workflow with safety policies that allow auto-execution at 50% confidence.
+  trigger_rule:
+    source: test-alert
+    event_match: "SafeAlert"
+  
+  safety_policy:
+    auto_execute: true
+    min_confidence: 50
+    max_risk_level: "medium"
+    action_classes:
+      safe:
+        - "restart"
+        - "echo"
+      approval_required:
+        - "database"
+        - "rds"
+        - "terminate"
+        - "iam"
+      prohibited:
+        - "rm -rf"
+        - "drop database"
+
+  steps:
+    - name: monitor_node
+      action: parse_trigger_payload
+    - name: research_node
+      search_collections:
+        - past_incidents
+        - knowledge_brain
+    - name: enrichment_node
+      connectors:
+        - name: prometheus
+    - name: synthesis_node
+      prompt_template: |
+        Perform safe triage test.
+    - name: human_gate
+      require_approval: true
+    - name: action_node
+      execution_script: "echo 'Executing test remediation'"

@@ -220,6 +220,8 @@ class TriggerIncidentPayload(BaseModel):
     alert_description: str = Field(..., example="High rate of 500 internal server errors on user profile GET endpoints.")
     service: str = Field(..., example="user-profile-service")
     severity: str = Field(..., example="CRITICAL")
+    workflow_id: Optional[str] = Field("incident-response", example="incident-response")
+
 
 
 class ApprovalPayload(BaseModel):
@@ -300,10 +302,11 @@ async def trigger_incident(payload: TriggerIncidentPayload):
     logger.info(f"Triggering incident {incident_id} - Alert: {payload.alert_title}")
 
     config = {"configurable": {"thread_id": incident_id}}
+    workflow_id = payload.workflow_id or "incident-response"
     initial_state = {
         "id": incident_id,
         "run_id": incident_id,
-        "workflow_id": "incident-response",
+        "workflow_id": workflow_id,
         "target_entity": payload.service,
         "event_payload": {
             "alert_title": payload.alert_title,
@@ -530,4 +533,107 @@ def get_workflow(workflow_id: str):
     if not wf:
         raise HTTPException(status_code=404, detail="Workflow not found")
     return wf
+
+
+# ─── Testing / Seeding Endpoint ───────────────────────────────────────────────
+
+@app.post("/api/v1/test/seed-qdrant", tags=["test"])
+async def seed_qdrant_for_tests():
+    """Seeding route to safely prepare SQLite and Qdrant collections for policy gate tests."""
+    logger.info("Cleaning SQLite decision history for test-workflow...")
+    try:
+        async with aiosqlite.connect(DB_PATH) as db:
+            await db.execute("DELETE FROM decision_memory WHERE workflow_id = 'test-workflow'")
+            await db.commit()
+    except Exception as e:
+        logger.error(f"Failed to clean SQLite: {e}")
+        raise HTTPException(status_code=500, detail=f"SQLite clean error: {str(e)}")
+
+    logger.info("Seeding Qdrant collections for tests...")
+    try:
+        from qdrant_client.models import PointStruct, VectorParams, Distance
+        
+        # Recreate collection to wipe historical test runs
+        try:
+            vector_db.client.delete_collection("negative_signals")
+        except Exception:
+            pass
+        vector_db.client.create_collection(
+            collection_name="negative_signals", 
+            vectors_config=VectorParams(size=768, distance=Distance.COSINE)
+        )
+        
+        def get_embed(text: str):
+            return vector_db.embeddings.embed_query(text)
+            
+        # Seed safe incident match in past_incidents
+        safe_id = str(uuid.uuid4())
+        safe_desc = "Standard server restart alert for user-profile-service"
+        vector_db.client.upsert(
+            collection_name=vector_db.incidents_collection,
+            points=[
+                PointStruct(
+                    id=safe_id,
+                    vector=get_embed(safe_desc),
+                    payload={
+                        "title": "Restart user-profile-service",
+                        "description": safe_desc,
+                        "rca": "Standard cleanup task",
+                        "remediation_plan": "Perform rolling restart of user-profile-service pods.",
+                        "service": "user-profile-service",
+                        "severity": "MEDIUM",
+                        "source_type": "seeded_incident"
+                    }
+                )
+            ]
+        )
+        
+        # Seed sensitive incident match in past_incidents
+        sensitive_id = str(uuid.uuid4())
+        sensitive_desc = "RDS database connection pool cleanup alert"
+        vector_db.client.upsert(
+            collection_name=vector_db.incidents_collection,
+            points=[
+                PointStruct(
+                    id=sensitive_id,
+                    vector=get_embed(sensitive_desc),
+                    payload={
+                        "title": "Database maintenance",
+                        "description": sensitive_desc,
+                        "rca": "Database overload",
+                        "remediation_plan": "Access target database rds instance and restart it.",
+                        "service": "user-profile-service",
+                        "severity": "HIGH",
+                        "source_type": "seeded_incident"
+                    }
+                )
+            ]
+        )
+        
+        # Seed prohibited incident match in past_incidents
+        prohibited_id = str(uuid.uuid4())
+        prohibited_desc = "Unsafe purge logs command alert"
+        vector_db.client.upsert(
+            collection_name=vector_db.incidents_collection,
+            points=[
+                PointStruct(
+                    id=prohibited_id,
+                    vector=get_embed(prohibited_desc),
+                    payload={
+                        "title": "Purge directory logs",
+                        "description": prohibited_desc,
+                        "rca": "Disk space full",
+                        "remediation_plan": "Force clean logs: run rm -rf /var/log/app/* command.",
+                        "service": "user-profile-service",
+                        "severity": "CRITICAL",
+                        "source_type": "seeded_incident"
+                    }
+                )
+            ]
+        )
+        return {"status": "success", "message": "Cleared SQLite and seeded Qdrant collections."}
+    except Exception as e:
+        logger.error(f"Failed to seed Qdrant: {e}")
+        raise HTTPException(status_code=500, detail=f"Qdrant seed error: {str(e)}")
+
 
