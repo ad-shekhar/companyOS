@@ -27,7 +27,7 @@
 ## Phase 3: Agentic Enhancements & Refinement (In Progress)
 - ✅ Dual-brain RAG: Research Agent searches both `knowledge_brain` + `past_incidents` collections simultaneously.
 - ✅ GitHub Enrichment Agent: Fetches related GitHub issues when `GITHUB_TOKEN` + `GITHUB_ORG` are set.
-- ✅ Gemini 2.0 Flash LLM for synthesis with structured RCA, Remediation, Confidence, Risk, and ETA parsing.
+- ✅ Gemini 2.5 Flash LLM for synthesis with structured RCA, Remediation, Confidence, Risk, and ETA parsing.
 - ✅ Rule-based fallback synthesis when Gemini API key is absent.
 - ✅ Slack webhook notifications on incident resolution/rejection.
 - ⬜ Improve prompt engineering for edge-case incidents (OOM, cert expiry, network partitions).

@@ -243,7 +243,7 @@ Generate the structured diagnosis:"""
         )
 
     timeline_msg = (
-        f"Synthesis complete ({'Gemini 2.0 Flash' if llm_used else 'Rule-based fallback'}). "
+        f"Synthesis complete ({'Gemini 2.5 Flash' if llm_used else 'Rule-based fallback'}). "
         f"Confidence: {confidence_score}% | Risk: {risk_level}. Awaiting human approval."
     )
 
