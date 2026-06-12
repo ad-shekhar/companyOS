@@ -37,7 +37,7 @@ CompanyOS is a full-stack, production-grade **autonomous incident response platf
 | Frontend | Next.js 14, TypeScript, Tailwind CSS, Framer Motion |
 | Backend | FastAPI (Python 3.10+), Uvicorn |
 | AI Orchestration | LangGraph StateGraph + MemorySaver checkpointer |
-| LLM | Google Gemini 2.0 Flash (via `langchain-google-genai`) |
+| LLM | Google Gemini 2.5 Flash (via `langchain-google-genai`) |
 | Embeddings | Google `text-embedding-004` (falls back to deterministic dummy) |
 | Vector DB | Qdrant (local disk-based, zero infrastructure required) |
 | Persistence | SQLite via `aiosqlite` (incidents survive server restarts) |
@@ -61,7 +61,7 @@ Alert In ──► Monitor ──► Research ──► Enrichment ──► Syn
 | **Supervisor** | Orchestrates the entire pipeline | LangGraph StateGraph |
 | **Research** | Searches past incidents + knowledge brain | Qdrant + Gemini Embeddings |
 | **Enrichment** | Fetches related GitHub issues | GitHub REST API |
-| **Synthesis** | Generates RCA + fix plan + confidence + risk | Gemini 2.0 Flash |
+| **Synthesis** | Generates RCA + fix plan + confidence + risk | Gemini 2.5 Flash |
 | **SRE Executor** | Applies approved fix, verifies health | (Simulated kubectl/k8s) |
 
 ---
@@ -200,7 +200,7 @@ Every time an incident fires, the Research Agent searches both the Knowledge Bra
 2. **Monitor** — Alert is parsed and severity is classified
 3. **Research** — AI searches past incidents and knowledge base for similar patterns
 4. **Enrichment** — (Optional) Fetches related GitHub issues
-5. **Synthesis** — Gemini 2.0 Flash generates a full Root Cause Analysis + Remediation Plan
+5. **Synthesis** — Gemini 2.5 Flash generates a full Root Cause Analysis + Remediation Plan
 6. **Approval Gate** — The AI presents its plan and waits for your explicit OK
 7. **Execute** — Once approved, the SRE Executor applies the fix and verifies recovery
 8. **Close** — Incident is logged, timeline recorded, team notified via Slack
