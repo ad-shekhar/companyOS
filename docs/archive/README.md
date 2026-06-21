@@ -1,0 +1,3 @@
+# Archive
+
+`blueprint_v0.pdf` is the original v0 blueprint for CompanyOS — the earliest conceptual design, which proposed a distributed, microservices-oriented architecture (Kafka, Neo4j, Kubernetes, a multi-agent runtime). It has been **superseded by the Product Requirements Document v1.1** (`docs/PRD.docx`), which deliberately pivots to a monolith-first, MCP-native, Skills-File approach more appropriate for a two-engineer team. The blueprint is retained here purely for historical reference and to document the reasoning behind the architectural change (see PRD §18.2, "Why the v1.1 stack differs from blueprint v0"); it is **not** an authoritative source for current or planned work.
