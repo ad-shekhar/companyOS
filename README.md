@@ -42,6 +42,17 @@ On Windows you can launch both at once from the repo root with `.\start.ps1`.
 
 Add `backend/.env` with `GEMINI_API_KEY=...` to use Gemini 2.5 Flash (and Gemini embeddings) instead of the local fallbacks.
 
+## 🧪 Running tests
+
+There's an end-to-end smoke test for the incident-response happy path. It needs **no API keys** — it runs entirely on the offline fallbacks (in-memory Qdrant, rule-based synthesis, mock connector data) and uses an isolated temp database.
+
+```bash
+pip install -r backend/requirements.txt   # includes pytest (one-time)
+pytest backend/tests/ -v                   # run from the repo root
+```
+
+The same suite runs in CI on every push (see `.github/workflows/ci.yml`).
+
 ## 🧱 Tech stack
 
 | Layer | Technology |
