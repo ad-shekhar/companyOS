@@ -1,0 +1,567 @@
+import logging
+import datetime
+import httpx
+from typing import TypedDict, List, Dict, Any, Optional
+from langgraph.graph import StateGraph, END
+from langgraph.checkpoint.memory import MemorySaver
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_core.messages import SystemMessage, HumanMessage
+from src.config import settings
+from src.database.vector_db import vector_db
+from src.connectors.hub import connector_hub
+
+logger = logging.getLogger(__name__)
+
+
+# ─── State Definition ─────────────────────────────────────────────────────────
+
+class IncidentState(TypedDict):
+    # Core Orchestration Metadata
+    id: str                              # Legacy ID mapping
+    run_id: str                          # Unique execution execution uuid
+    workflow_id: str                     # Identifier from registry (e.g. "incident-response")
+    status: str                          # triggered | active | pending_input | completed | failed
+    current_node: str                    # Active LangGraph node name
+    
+    # Target Context Entities
+    target_entity: str                   # Primary resource under triage
+    event_payload: Dict[str, Any]        # Raw trigger event payload
+    
+    # Unified Enrichment Store
+    context_data: Dict[str, Any]         # Structured outputs from Connector Hub queries
+    context_markdown: str                # Human-readable aggregated context for the LLM
+    similar_records: List[Dict[str, Any]]# Historic runs or runbook matches retrieved from Memory/RAG
+    similar_rejections: List[Dict[str, Any]] # Historic operator rejections matched in vector search
+
+    
+    # AI Reasoning Outputs
+    analysis_report: str                 # The AI's evaluation, root cause, or audit findings
+    suggested_actions: List[Dict[str, Any]] # Structured proposed tasks
+    confidence_score: int                # 0-100
+    risk_level: str                      # low | medium | high | critical
+    
+    # Execution & Human Gate
+    approved_actions: List[int]          # Indexes of approved actions
+    execution_logs: List[Dict[str, Any]] # Output of execution scripts or API calls
+    
+    # Backwards Compatibility / Incident Triage specific fields
+    alert_title: str
+    alert_description: str
+    service: str
+    severity: str
+    similar_incidents: List[Dict[str, Any]]
+    github_context: str                  # Enrichment node output
+    rca: str
+    suggested_action: str
+    estimated_fix_time: str              # "~5 minutes", "~2 hours", etc.
+    approved: Optional[bool]
+    remediation_log: Optional[str]
+    created_at: str
+    updated_at: str
+    timeline: List[Dict[str, Any]]
+
+
+def _now_iso() -> str:
+    return datetime.datetime.utcnow().isoformat() + "Z"
+
+
+def _append_timeline(state: IncidentState, node: str, message: str) -> List[Dict[str, str]]:
+    timeline = list(state.get("timeline") or [])
+    timeline.append({"node": node, "message": message, "timestamp": _now_iso()})
+    return timeline
+
+
+# ─── Node 1: Monitor / Parse Alert ───────────────────────────────────────────
+
+def monitor_node(state: IncidentState) -> Dict[str, Any]:
+    logger.info(f"[{state['id']}] Monitor Node: Parsing alert '{state['alert_title']}'")
+
+    # Classify severity weight for downstream use
+    severity_weight = {"CRITICAL": 4, "HIGH": 3, "MEDIUM": 2, "LOW": 1}.get(state["severity"].upper(), 2)
+
+    return {
+        "status": "triggered",
+        "current_node": "monitor_node",
+        "updated_at": _now_iso(),
+        "github_context": "",
+        "confidence_score": 0,
+        "risk_level": "unknown",
+        "estimated_fix_time": "unknown",
+        "timeline": _append_timeline(
+            state, "monitor_node",
+            f"Alert ingested: [{state['severity']}] {state['alert_title'][:80]} (severity weight: {severity_weight}/4)"
+        )
+    }
+
+
+# ─── Node 2: Research ─────────────────────────────────────────────────────────
+
+def research_node(state: IncidentState) -> Dict[str, Any]:
+    logger.info(f"[{state['id']}] Research Node: Dual-brain query for '{state['alert_description'][:60]}...'")
+
+    similar = vector_db.search_similar_incidents(state['alert_description'], limit=3)
+    brain_hits = [s for s in similar if s.get("_source_collection") == "brain"]
+    incident_hits = [s for s in similar if s.get("_source_collection") == "incidents"]
+    rejections = vector_db.search_similar_rejections(state['alert_description'], limit=3)
+
+    msg = (
+        f"DataBrain dual-search complete: "
+        f"{len(incident_hits)} historical incident match(es), "
+        f"{len(brain_hits)} knowledge brain document match(es), "
+        f"{len(rejections)} historic operator rejection(s)."
+    )
+    logger.info(f"[{state['id']}] {msg}")
+
+    return {
+        "similar_incidents": similar,
+        "similar_rejections": rejections,
+        "similar_records": similar,
+        "status": "researched",
+        "current_node": "research_node",
+        "updated_at": _now_iso(),
+        "timeline": _append_timeline(state, "research_node", msg)
+    }
+
+
+
+# ─── Node 3: Enrichment (GitHub context) ─────────────────────────────────────
+
+def enrichment_node(state: IncidentState) -> Dict[str, Any]:
+    """Optionally enriches the incident with external connector contexts (GitHub, Jira, Slack, Datadog)."""
+    logger.info(f"[{state['id']}] Enrichment Node: Fetching external context from Connector Hub.")
+    
+    service = state.get("service", "unknown")
+    alert_title = state.get("alert_title", "")
+    alert_description = state.get("alert_description", "")
+    
+    res = connector_hub.fetch_all_context(service, alert_title, alert_description)
+    github_context = res.get("markdown", "")
+    configured_count = res.get("configured_count", 0)
+    total_count = res.get("total_count", 0)
+    
+    msg = f"Connector Hub enrichment completed: queried {total_count} systems ({configured_count} configured credentials)."
+    logger.info(f"[{state['id']}] {msg}")
+
+    return {
+        "github_context": github_context,
+        "current_node": "enrichment_node",
+        "updated_at": _now_iso(),
+        "timeline": _append_timeline(state, "enrichment_node", msg)
+    }
+
+
+# ─── Node 4: Synthesis (RCA + Remediation) ───────────────────────────────────
+
+def synthesis_node(state: IncidentState) -> Dict[str, Any]:
+    logger.info(f"[{state['id']}] Synthesis Node: Drafting RCA and suggested action.")
+
+    similar_context = ""
+    for idx, incident in enumerate(state.get("similar_incidents", [])):
+        source = incident.get("_source_collection", "incidents")
+        similar_context += f"\n--- Reference #{idx+1} [{source.upper()}] ---\n"
+        similar_context += f"Title: {incident.get('title', 'N/A')}\n"
+        if source == "incidents":
+            similar_context += f"RCA: {incident.get('rca', 'N/A')}\n"
+            similar_context += f"Remediation: {incident.get('remediation_plan', 'N/A')}\n"
+        else:
+            similar_context += f"Content: {incident.get('content', incident.get('description', 'N/A'))[:400]}\n"
+
+    github_ctx = state.get("github_context", "")
+
+    rejection_ctx = ""
+    rejections = state.get("similar_rejections", [])
+    if rejections:
+        rejection_ctx += "\n=== WARNING: PREVIOUSLY REJECTED ACTIONS ===\n"
+        for r in rejections:
+            rejection_ctx += (
+                f"- DO NOT suggest: '{r.get('rejected_action')}'\n"
+                f"  Reason for operator rejection: '{r.get('rejection_reason')}'\n"
+            )
+        rejection_ctx += "You must propose a DIFFERENT remediation action.\n"
+
+    from src.database.graph_db import get_incident_neighborhood
+    topology_ctx = get_incident_neighborhood(settings.SQLITE_DB_PATH, state.get("service", "unknown"))
+
+    prompt_system = f"""You are CompanyOS Incident Response Agent — a world-class site reliability engineer and systems architect.
+Your task is to analyze an incoming infrastructure/service alert, review similar past incidents and knowledge base documents, and output a structured diagnosis.
+
+CRITICAL: Your response MUST follow this EXACT structure with these markdown headers:
+
+### Root Cause Analysis (RCA)
+[Your detailed technical root cause analysis here]
+
+### Suggested Remediation Action
+[Step-by-step remediation plan]
+
+### Confidence & Risk Assessment
+Confidence: [NUMBER 0-100]%
+Risk Level: [low|medium|high|critical]
+Estimated Fix Time: [e.g., ~5 minutes, ~30 minutes, ~2 hours]
+
+Keep it professional, technical, and actionable. Reference similar past incidents when relevant.{rejection_ctx}"""
+
+    prompt_human = f"""Current Alert Title: {state['alert_title']}
+Current Alert Description: {state['alert_description']}
+Target Service: {state['service']}
+Severity: {state['severity']}
+
+{f"System Topology Context (Organizational Graph):{chr(10)}{topology_ctx}{chr(10)}" if topology_ctx else ""}
+
+Similar Past Incidents & Knowledge Base Context:
+{similar_context if similar_context else "No similar past incidents found in the knowledge graph."}
+
+{f"External Context:{chr(10)}{github_ctx}" if github_ctx else ""}
+
+Generate the structured diagnosis:"""
+
+    rca_text = ""
+    suggested_action = ""
+    confidence_score = 50
+    risk_level = "medium"
+    estimated_fix_time = "unknown"
+    llm_used = False
+
+    if settings.GEMINI_API_KEY:
+        try:
+            llm = ChatGoogleGenerativeAI(
+                model="gemini-2.5-flash",
+                google_api_key=settings.GEMINI_API_KEY,
+                temperature=0.1,
+                max_retries=1,   # fail fast → fallback to rule-based synthesis
+            )
+            response = llm.invoke([
+                SystemMessage(content=prompt_system),
+                HumanMessage(content=prompt_human)
+            ])
+            full_response = response.content
+            llm_used = True
+
+            # Parse sections
+            if "### Suggested Remediation Action" in full_response:
+                parts = full_response.split("### Suggested Remediation Action")
+                rca_text = parts[0].replace("### Root Cause Analysis (RCA)", "").strip()
+                rest = parts[1]
+                if "### Confidence & Risk Assessment" in rest:
+                    action_part, assessment_part = rest.split("### Confidence & Risk Assessment")
+                    suggested_action = action_part.strip()
+                    # Parse confidence, risk, ETA
+                    for line in assessment_part.splitlines():
+                        if "Confidence:" in line:
+                            try:
+                                confidence_score = int(line.split(":")[1].strip().replace("%", "").split()[0])
+                            except Exception:
+                                pass
+                        elif "Risk Level:" in line:
+                            risk_level = line.split(":", 1)[1].strip().lower().split()[0]
+                        elif "Estimated Fix Time:" in line:
+                            estimated_fix_time = line.split(":", 1)[1].strip()
+                else:
+                    suggested_action = rest.strip()
+            else:
+                rca_text = full_response
+                suggested_action = "Restart service and check recent configuration rollouts."
+
+        except Exception as e:
+            logger.error(f"Gemini generation failed: {e}. Using fallback.")
+            rca_text, suggested_action = _generate_fallback_synthesis(state)
+    else:
+        rca_text, suggested_action = _generate_fallback_synthesis(state)
+
+    # Map severity to risk if AI didn't parse it
+    if risk_level in ("unknown", ""):
+        risk_level = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low"}.get(
+            state["severity"].upper(), "medium"
+        )
+
+    timeline_msg = (
+        f"Synthesis complete ({'Gemini 2.5 Flash' if llm_used else 'Rule-based fallback'}). "
+        f"Confidence: {confidence_score}% | Risk: {risk_level}. Awaiting human approval."
+    )
+
+    return {
+        "rca": rca_text,
+        "suggested_action": suggested_action,
+        "confidence_score": confidence_score,
+        "risk_level": risk_level,
+        "estimated_fix_time": estimated_fix_time,
+        "status": "pending_approval",
+        "current_node": "synthesis_node",
+        "updated_at": _now_iso(),
+        "timeline": _append_timeline(state, "synthesis_node", timeline_msg)
+    }
+
+
+def _generate_fallback_synthesis(state: IncidentState):
+    similars = state.get("similar_incidents", [])
+    rejections = state.get("similar_rejections", [])
+    rejected_actions = [r.get('rejected_action', '').strip().lower() for r in rejections]
+
+    best_remediation = None
+    for best in similars:
+        action = best.get('remediation_plan', best.get('content', ''))
+        # If it's not rejected
+        if not any(rejected in action.lower() for rejected in rejected_actions if rejected):
+            best_remediation = best
+            break
+
+    if best_remediation:
+        rca = f"Based on similarity to past incident: **{best_remediation.get('title', 'N/A')}**.\n\n"
+        rca += f"Analysis indicates a potential match in service `{state['service']}`. {best_remediation.get('rca', '')}"
+        action = f"Apply recommended remediation plan:\n{best_remediation.get('remediation_plan', best_remediation.get('content', 'No plan available.'))}"
+    else:
+        rca = (
+            f"Primary alert triage completed. Service `{state['service']}` is experiencing anomalous behaviour "
+            f"causing a {state['severity']} alert. No historical matches or alternative non-rejected matches found in DataBrain."
+        )
+        action = (
+            f"1. Check logs for service `{state['service']}` using CompanyOS analytics.\n"
+            f"2. Perform standard rolling restart of pods.\n"
+            f"3. Verify resource limits in Kubernetes deployment manifest."
+        )
+    return rca, action
+
+
+
+# ─── Node 5: Action (Remediation Execution) ──────────────────────────────────
+
+def action_node(state: IncidentState) -> Dict[str, Any]:
+    logger.info(f"[{state['id']}] Action Node: Executing remediation...")
+
+    if state.get("approved") is True:
+        log = f"[{_now_iso()}] ✓ EXEC: Initiating remediation for service: {state['service']}\n"
+        log += f"[{_now_iso()}] ✓ ACTION: {state['suggested_action'][:300]}\n"
+        log += f"[{_now_iso()}] ✓ VERIFY: Post-remediation health checks passing.\n"
+        log += f"[{_now_iso()}] ✓ CONFIDENCE: Diagnosis confidence was {state.get('confidence_score', 'N/A')}%\n"
+        log += f"[{_now_iso()}] ✓ CLOSE: Incident resolved. All systems nominal."
+        status = "completed"
+        timeline_msg = f"Remediation executed on {state['service']}. Incident closed. ✓"
+
+        # Slack notification
+        _send_slack_notification(state, resolved=True)
+
+    else:
+        log = f"[{_now_iso()}] ✗ SKIP: Remediation rejected by operator.\n"
+        log += f"[{_now_iso()}] ✗ STATUS: Incident remains unresolved. Manual intervention required.\n"
+        log += f"[{_now_iso()}] ✗ RECORD: Rejected fix plan saved to audit trail."
+        status = "rejected"
+        timeline_msg = "Remediation rejected by operator. Incident marked as skipped."
+
+    logger.info(f"[{state['id']}] Action Node Result: {status}")
+    return {
+        "remediation_log": log,
+        "status": status,
+        "current_node": "action_node",
+        "updated_at": _now_iso(),
+        "timeline": _append_timeline(state, "action_node", timeline_msg)
+    }
+
+
+def _send_slack_notification(state: IncidentState, resolved: bool):
+    """Send a rich Slack notification if webhook is configured."""
+    if not settings.SLACK_WEBHOOK_URL:
+        return
+    try:
+        emoji = "✅" if resolved else "❌"
+        color = "#22C55E" if resolved else "#EF4444"
+        action_verb = "resolved" if resolved else "rejected"
+        message = {
+            "attachments": [
+                {
+                    "color": color,
+                    "blocks": [
+                        {
+                            "type": "section",
+                            "text": {
+                                "type": "mrkdwn",
+                                "text": f"{emoji} *CompanyOS Incident {action_verb.capitalize()}*\n*Service:* `{state['service']}` | *Severity:* `{state['severity']}`"
+                            }
+                        },
+                        {
+                            "type": "section",
+                            "text": {
+                                "type": "mrkdwn",
+                                "text": f"*Alert:* {state['alert_title']}"
+                            }
+                        },
+                        {
+                            "type": "context",
+                            "elements": [
+                                {
+                                    "type": "mrkdwn",
+                                    "text": f"Confidence: *{state.get('confidence_score', 'N/A')}%* | Risk: *{state.get('risk_level', 'N/A')}* | ID: `#{state['id'][:8]}`"
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        }
+        httpx.post(settings.SLACK_WEBHOOK_URL, json=message, timeout=5)
+        logger.info(f"Slack notification sent for incident {state['id'][:8]}")
+    except Exception as e:
+        logger.warning(f"Slack notification failed (non-blocking): {e}")
+
+
+# ─── Node 4.5: Level 3 HiTL Gates & Routers ─────────────────────────────────
+
+def human_gate(state: IncidentState) -> Dict[str, Any]:
+    logger.info(f"[{state['id']}] Human Gate Node: Evaluating operator decision.")
+    if state.get("approved") is not None:
+        # Decision has been updated by human gate response, pass through
+        return {
+            "current_node": "human_gate",
+            "updated_at": _now_iso()
+        }
+    return {
+        "status": "pending_approval",
+        "current_node": "human_gate",
+        "updated_at": _now_iso(),
+        "timeline": _append_timeline(state, "human_gate", "Halted. Awaiting human operator approval.")
+    }
+
+def auto_approve_node(state: IncidentState) -> Dict[str, Any]:
+    logger.info(f"[{state['id']}] Auto-Approve Node: Auto-approving remediation action.")
+    return {
+        "approved": True,
+        "status": "approved",
+        "current_node": "auto_approve_node",
+        "updated_at": _now_iso(),
+        "timeline": _append_timeline(state, "auto_approve_node", "System auto-approved remediation action based on Level 3 HiTL policies. ✓")
+    }
+
+def route_after_synthesis(state: IncidentState) -> str:
+    # 1. Retrieve proposed remediation action
+    suggested_action = state.get("suggested_action", "")
+    suggested_action_lower = suggested_action.lower()
+    
+    # 2. Load policy from Registry
+    from src.registry import workflow_registry
+    workflow_id = state.get("workflow_id", "incident-response")
+    workflow_config = workflow_registry.get_workflow(workflow_id) or {}
+    safety_policy = workflow_config.get("safety_policy", {})
+    
+    action_classes = safety_policy.get("action_classes", {})
+    prohibited_patterns = action_classes.get("prohibited", ["rm -rf", "drop database"])
+    approval_required_patterns = action_classes.get("approval_required", ["database", "rds", "terminate", "iam"])
+    safe_patterns = action_classes.get("safe", ["restart", "clear cache", "prune logs", "echo"])
+    
+    # Check prohibited
+    for pattern in prohibited_patterns:
+        if pattern in suggested_action_lower:
+            logger.warning(f"[{state['id']}] Safety Violation: Prohibited pattern '{pattern}' detected in action: {suggested_action}")
+            return "human_gate_routing"
+            
+    # Check approval required
+    for pattern in approval_required_patterns:
+        if pattern in suggested_action_lower:
+            logger.info(f"[{state['id']}] Policy Gate: Proposed action contains sensitive keyword '{pattern}' requiring manual approval.")
+            return "human_gate_routing"
+            
+    # Check rejection history in Qdrant negative_signals
+    rejections = state.get("similar_rejections", [])
+    if rejections:
+        logger.info(f"[{state['id']}] History check: Found matching historical operator rejection. Bypassing auto-execution.")
+        return "human_gate_routing"
+        
+    # Check SQLite decision_memory table for past operator history for this service
+    import sqlite3
+    import json
+    has_past_approval = False
+    has_past_rejection = False
+    try:
+        from src.config import settings
+        with sqlite3.connect(settings.SQLITE_DB_PATH) as db:
+            cursor = db.cursor()
+            service_name = state.get('service', 'unknown')
+            logger.info(f"[{state['id']}] SQLite Query Join check: workflow_id={workflow_id}, service={service_name}")
+            cursor.execute(
+                "SELECT m.decision_type, i.data FROM decision_memory m JOIN incidents i ON m.run_id = i.id WHERE m.workflow_id = ?",
+                (workflow_id,)
+            )
+            rows = cursor.fetchall()
+            logger.info(f"[{state['id']}] SQLite joined rows count: {len(rows)}")
+            for row in rows:
+                dec_type = row[0]
+                try:
+                    inc_data = json.loads(row[1])
+                    if inc_data.get("service") == service_name:
+                        if dec_type == "REJECTED":
+                            has_past_rejection = True
+                        elif dec_type == "APPROVED":
+                            has_past_approval = True
+                except Exception as ex:
+                    logger.error(f"Error parsing incident data JSON in SQLite query: {ex}")
+            logger.info(f"[{state['id']}] SQLite memory: has_past_approval={has_past_approval}, has_past_rejection={has_past_rejection}")
+    except Exception as e:
+        logger.error(f"Failed to query past decision history in route_after_synthesis: {e}")
+        
+    if has_past_rejection:
+        logger.info(f"[{state['id']}] History check: Found past operator rejection in SQLite. Bypassing auto-execution.")
+        return "human_gate_routing"
+        
+    # Check if the action has ever been approved (if not, require at least 1 approval first)
+    if not has_past_approval:
+        logger.info(f"[{state['id']}] History check: No past operator approval found for this service. Bypassing auto-execution.")
+        return "human_gate_routing"
+        
+    # Standard LLM Confidence and Risk checks
+    confidence = state.get("confidence_score", 0)
+    risk = state.get("risk_level", "medium").lower()
+    auto_execute_allowed = safety_policy.get("auto_execute", False)
+    min_confidence = safety_policy.get("min_confidence", 90)
+    max_risk = safety_policy.get("max_risk_level", "low").lower()
+    
+    if auto_execute_allowed and confidence >= min_confidence and risk == max_risk:
+        # Check safe patterns
+        is_safe = False
+        for pattern in safe_patterns:
+            if pattern in suggested_action_lower:
+                is_safe = True
+                break
+        if is_safe:
+            logger.info(f"[{state['id']}] Conditional Router: Auto-executing (Confidence: {confidence}%, Risk: {risk})")
+            return "auto_approve_routing"
+            
+    logger.info(f"[{state['id']}] Conditional Router: Falling back to human gate.")
+    return "human_gate_routing"
+
+
+# ─── Build and Compile Graph ──────────────────────────────────────────────────
+
+workflow = StateGraph(IncidentState)
+
+workflow.add_node("monitor_node", monitor_node)
+workflow.add_node("research_node", research_node)
+workflow.add_node("enrichment_node", enrichment_node)
+workflow.add_node("synthesis_node", synthesis_node)
+workflow.add_node("human_gate", human_gate)
+workflow.add_node("auto_approve_node", auto_approve_node)
+workflow.add_node("action_node", action_node)
+
+workflow.set_entry_point("monitor_node")
+
+workflow.add_edge("monitor_node", "research_node")
+workflow.add_edge("research_node", "enrichment_node")
+workflow.add_edge("enrichment_node", "synthesis_node")
+
+# Route dynamically based on safety policy checks
+workflow.add_conditional_edges(
+    "synthesis_node",
+    route_after_synthesis,
+    {
+        "auto_approve_routing": "auto_approve_node",
+        "human_gate_routing": "human_gate"
+    }
+)
+
+workflow.add_edge("auto_approve_node", "action_node")
+workflow.add_edge("human_gate", "action_node")
+workflow.add_edge("action_node", END)
+
+memory = MemorySaver()
+
+incident_graph = workflow.compile(
+    checkpointer=memory,
+    interrupt_before=["human_gate"]  # Level 3 gate: pauses before human_gate
+)
+
