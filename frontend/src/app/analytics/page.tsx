@@ -91,7 +91,7 @@ export default function AnalyticsPage() {
       setError(null);
       setLastRefresh(new Date());
     } catch {
-      setError('Cannot connect to CompanyOS backend.');
+      setError('Cannot connect to Orion backend.');
     } finally {
       setLoading(false);
     }

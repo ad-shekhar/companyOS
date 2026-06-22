@@ -427,7 +427,7 @@ export default function BrainPage() {
                           <div>
                             <p className="font-semibold mb-0.5">URL Crawler</p>
                             <p className="text-xs" style={{ color: 'var(--text-2)' }}>
-                              Paste any public URL — CompanyOS will fetch the page, strip navigation/ads, extract the main text content, and embed it into the brain. Works best with documentation and blog posts.
+                              Paste any public URL — Orion will fetch the page, strip navigation/ads, extract the main text content, and embed it into the brain. Works best with documentation and blog posts.
                             </p>
                           </div>
                         </div>

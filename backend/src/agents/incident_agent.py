@@ -182,7 +182,7 @@ def synthesis_node(state: IncidentState) -> Dict[str, Any]:
     from src.database.graph_db import get_incident_neighborhood
     topology_ctx = get_incident_neighborhood(settings.SQLITE_DB_PATH, state.get("service", "unknown"))
 
-    prompt_system = f"""You are CompanyOS Incident Response Agent — a world-class site reliability engineer and systems architect.
+    prompt_system = f"""You are Orion Incident Response Agent — a world-class site reliability engineer and systems architect.
 Your task is to analyze an incoming infrastructure/service alert, review similar past incidents and knowledge base documents, and output a structured diagnosis.
 
 CRITICAL: Your response MUST follow this EXACT structure with these markdown headers:
@@ -314,7 +314,7 @@ def _generate_fallback_synthesis(state: IncidentState):
             f"causing a {state['severity']} alert. No historical matches or alternative non-rejected matches found in DataBrain."
         )
         action = (
-            f"1. Check logs for service `{state['service']}` using CompanyOS analytics.\n"
+            f"1. Check logs for service `{state['service']}` using Orion analytics.\n"
             f"2. Perform standard rolling restart of pods.\n"
             f"3. Verify resource limits in Kubernetes deployment manifest."
         )
@@ -373,7 +373,7 @@ def _send_slack_notification(state: IncidentState, resolved: bool):
                             "type": "section",
                             "text": {
                                 "type": "mrkdwn",
-                                "text": f"{emoji} *CompanyOS Incident {action_verb.capitalize()}*\n*Service:* `{state['service']}` | *Severity:* `{state['severity']}`"
+                                "text": f"{emoji} *Orion Incident {action_verb.capitalize()}*\n*Service:* `{state['service']}` | *Severity:* `{state['severity']}`"
                             }
                         },
                         {

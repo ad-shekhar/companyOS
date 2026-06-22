@@ -248,7 +248,7 @@ export async function testSlackIntegration(message?: string): Promise<{ status: 
   const res = await fetch(`${BASE_URL}/api/v1/integrations/slack/test`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message: message || '👋 CompanyOS integration test!' }),
+    body: JSON.stringify({ message: message || '👋 Orion integration test!' }),
   });
   return res.json();
 }

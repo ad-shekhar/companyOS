@@ -145,7 +145,7 @@ export default function IntegrationsPage() {
     setSlackTesting(true);
     setSlackResult(null);
     try {
-      const result = await testSlackIntegration('👋 CompanyOS integration test — incidents will appear here!');
+      const result = await testSlackIntegration('👋 Orion integration test — incidents will appear here!');
       setSlackResult(result);
       if (result.status === 'success') {
         showToast('✅ Test message sent to Slack!');
@@ -252,7 +252,7 @@ export default function IntegrationsPage() {
                 Integrations
               </h1>
               <p className="text-sm mt-0.5" style={{ color: 'var(--text-2)' }}>
-                Connect CompanyOS to your existing tools and workflows.
+                Connect Orion to your existing tools and workflows.
               </p>
             </div>
           </div>
@@ -289,7 +289,7 @@ export default function IntegrationsPage() {
                 No integrations configured yet
               </p>
               <p className="text-sm" style={{ color: 'var(--text-2)' }}>
-                CompanyOS works great out of the box. Integrations are optional but make it dramatically more powerful —
+                Orion works great out of the box. Integrations are optional but make it dramatically more powerful —
                 Slack keeps your team notified, GitHub enriches incident context, and PagerDuty syncs on-call schedules.
               </p>
             </div>
@@ -308,7 +308,7 @@ export default function IntegrationsPage() {
             <IntegrationCard
               icon="💬"
               name="Slack"
-              description="Get rich incident notifications delivered directly to your Slack channels. CompanyOS posts when incidents are triggered, when AI finishes diagnosis, and when fixes are approved or rejected."
+              description="Get rich incident notifications delivered directly to your Slack channels. Orion posts when incidents are triggered, when AI finishes diagnosis, and when fixes are approved or rejected."
               configured={status?.slack.configured ?? false}
               configKey="SLACK_WEBHOOK_URL"
               docUrl="https://api.slack.com/messaging/webhooks"
@@ -383,7 +383,7 @@ export default function IntegrationsPage() {
             <IntegrationCard
               icon="📟"
               name="PagerDuty"
-              description="Sync CompanyOS incidents with PagerDuty's on-call management system. Route critical incidents to on-call engineers automatically and track resolution status across both platforms."
+              description="Sync Orion incidents with PagerDuty's on-call management system. Route critical incidents to on-call engineers automatically and track resolution status across both platforms."
               configured={status?.pagerduty.configured ?? false}
               configKey="PAGERDUTY_KEY"
               docUrl="https://support.pagerduty.com/docs/api-access-keys"

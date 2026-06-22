@@ -118,7 +118,7 @@ function DemoTerminal() {
         </div>
         <div className="flex-1 flex justify-center">
           <span className="text-xs" style={{ fontFamily: 'var(--font-mono)', color: '#52525B' }}>
-            companyos — incident-response
+            orion — incident-response
           </span>
         </div>
         <div className="flex items-center gap-1.5">
@@ -189,7 +189,7 @@ const HOW_STEPS = [
     num: '02',
     icon: Brain,
     title: 'AI investigates',
-    desc: 'CompanyOS deploys an AI team that instantly researches the problem, checks historical fixes, and writes a full diagnosis with a fix plan — in seconds.',
+    desc: 'Orion deploys an AI team that instantly researches the problem, checks historical fixes, and writes a full diagnosis with a fix plan — in seconds.',
     color: '#3B82F6',
   },
   {
@@ -203,7 +203,7 @@ const HOW_STEPS = [
     num: '04',
     icon: CheckCircle2,
     title: 'Fixed automatically',
-    desc: 'Once approved, CompanyOS applies the fix, verifies the service is healthy, logs everything, and closes the incident. Done.',
+    desc: 'Once approved, Orion applies the fix, verifies the service is healthy, logs everything, and closes the incident. Done.',
     color: '#22C55E',
   },
 ];
@@ -213,13 +213,13 @@ const FEATURES = [
   {
     icon: Zap,
     title: 'Responds in seconds',
-    desc: "While a human engineer would take 5–30 minutes just to understand the problem, CompanyOS has a diagnosis ready in under 3 seconds.",
+    desc: "While a human engineer would take 5–30 minutes just to understand the problem, Orion has a diagnosis ready in under 3 seconds.",
     color: '#F59E0B',
   },
   {
     icon: Brain,
     title: 'Learns from history',
-    desc: "Every incident is stored in a knowledge graph. When similar problems happen again, CompanyOS finds the past fix and adapts it — getting smarter over time.",
+    desc: "Every incident is stored in a knowledge graph. When similar problems happen again, Orion finds the past fix and adapts it — getting smarter over time.",
     color: '#3B82F6',
   },
   {
@@ -335,7 +335,7 @@ export default function LandingPage() {
               className="font-bold text-[17px]"
               style={{ fontFamily: 'var(--font-display)', color: 'var(--text)' }}
             >
-              CompanyOS
+              Orion
             </span>
           </div>
 
@@ -420,7 +420,7 @@ export default function LandingPage() {
                 className="text-lg md:text-xl leading-relaxed mb-10"
                 style={{ color: 'var(--text-2)', maxWidth: '520px' }}
               >
-                CompanyOS monitors your infrastructure 24/7 and deploys an AI agent team that automatically diagnoses issues and applies fixes —{' '}
+                Orion monitors your infrastructure 24/7 and deploys an AI agent team that automatically diagnoses issues and applies fixes —{' '}
                 <span style={{ color: 'var(--text)' }}>always waiting for your approval</span> before touching anything.
               </p>
 
@@ -572,7 +572,7 @@ export default function LandingPage() {
               className="text-sm font-semibold mb-3 uppercase tracking-widest"
               style={{ color: 'var(--violet)' }}
             >
-              Why CompanyOS
+              Why Orion
             </p>
             <h2
               className="text-4xl md:text-5xl font-bold mb-5"
@@ -776,7 +776,7 @@ export default function LandingPage() {
               className="font-bold"
               style={{ fontFamily: 'var(--font-display)', color: 'var(--text-2)', fontSize: 14 }}
             >
-              CompanyOS
+              Orion
             </span>
           </div>
           <p

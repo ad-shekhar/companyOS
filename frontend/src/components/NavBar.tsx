@@ -72,7 +72,7 @@ export default function NavBar() {
             className="font-bold text-[17px] tracking-tight"
             style={{ fontFamily: 'var(--font-display)', color: 'var(--text)' }}
           >
-            CompanyOS
+            Orion
           </span>
         </Link>
 

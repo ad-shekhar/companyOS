@@ -1,7 +1,7 @@
-# CompanyOS Development Startup Script
+# Orion Development Startup Script
 # Run with: .\start.ps1
 
-Write-Host 'Starting CompanyOS...' -ForegroundColor Cyan
+Write-Host 'Starting Orion...' -ForegroundColor Cyan
 
 # Check if backend virtual environment exists
 $backendVenv = '.\backend\.venv\Scripts\Activate.ps1'
@@ -38,7 +38,7 @@ $frontendJob = Start-Job -ScriptBlock {
 }
 
 Write-Host ""
-Write-Host '✅ CompanyOS is starting up!' -ForegroundColor Green
+Write-Host '✅ Orion is starting up!' -ForegroundColor Green
 Write-Host '   Frontend: http://localhost:3000' -ForegroundColor Cyan
 Write-Host '   Backend:  http://localhost:8001' -ForegroundColor Cyan
 Write-Host '   API Docs: http://localhost:8001/docs' -ForegroundColor Cyan

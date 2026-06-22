@@ -10,7 +10,7 @@ router = APIRouter(prefix="/api/v1/integrations", tags=["integrations"])
 
 
 class SlackTestPayload(BaseModel):
-    message: str = "👋 CompanyOS integration test — everything is working!"
+    message: str = "👋 Orion integration test — everything is working!"
 
 
 @router.get("/status", summary="Get status of all configured integrations")

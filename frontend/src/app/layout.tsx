@@ -23,9 +23,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "CompanyOS — AI Incident Response",
+  title: "Orion — AI Incident Response",
   description:
-    "CompanyOS automatically detects, diagnoses, and resolves infrastructure incidents using an AI agent swarm — with human approval before any changes are applied.",
+    "Orion automatically detects, diagnoses, and resolves infrastructure incidents using an AI agent swarm — with human approval before any changes are applied.",
   keywords: ["SRE", "incident response", "AI", "automation", "DevOps"],
 };
 

@@ -135,8 +135,8 @@ class VectorDB:
                 "source_type": "seeded_incident",
             },
             {
-                "title": "SSL Handshake Failed for gateway.companyos.internal",
-                "description": "CRITICAL: SSL Handshake Failed for gateway.companyos.internal - Certificate Expired.",
+                "title": "SSL Handshake Failed for gateway.orion.internal",
+                "description": "CRITICAL: SSL Handshake Failed for gateway.orion.internal - Certificate Expired.",
                 "rca": "DNS validation failed during the automated cert-manager Let's Encrypt cron run because the Cloudflare API token had expired, preventing creation of TXT records for DNS-01 challenge.",
                 "remediation_plan": "1. Update the Cloudflare API token Secret in namespace kube-system.\n2. Trigger cert-manager rebuild: `kubectl rollout restart deployment cert-manager`.",
                 "service": "api-gateway",
@@ -286,7 +286,7 @@ class VectorDB:
 
         try:
             response = httpx.get(url, timeout=15, follow_redirects=True,
-                                 headers={"User-Agent": "CompanyOS-Brain/1.0"})
+                                 headers={"User-Agent": "Orion-Brain/1.0"})
             response.raise_for_status()
             soup = BeautifulSoup(response.text, "html.parser")
 

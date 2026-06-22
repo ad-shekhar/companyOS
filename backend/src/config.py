@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     PROMETHEUS_URL: str = "http://localhost:9090"
     
     # Persistence
-    SQLITE_DB_PATH: str = "./companyos.db"
+    SQLITE_DB_PATH: str = "./orion.db"
     
     class Config:
         env_file = ".env"

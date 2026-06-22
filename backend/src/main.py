@@ -167,7 +167,7 @@ async def load_incidents_from_db():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("Starting up CompanyOS backend...")
+    logger.info("Starting up Orion backend...")
     await init_db()
     await load_incidents_from_db()
     
@@ -185,14 +185,14 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"Failed to setup vector database: {e}")
     yield
-    logger.info("Shutting down CompanyOS backend...")
+    logger.info("Shutting down Orion backend...")
 
 
 
 # ─── FastAPI App ──────────────────────────────────────────────────────────────
 
 app = FastAPI(
-    title="CompanyOS — Autonomous Operations Platform",
+    title="Orion — Autonomous Operations Platform",
     description="Next-generation AI-powered incident response with Knowledge Brain, multi-agent fleet, and deep integrations.",
     version="3.0.0",
     lifespan=lifespan
@@ -235,7 +235,7 @@ class ApprovalPayload(BaseModel):
 
 @app.get("/health", tags=["system"])
 def health_check():
-    return {"status": "healthy", "service": "companyos-backend", "version": "3.0.0", "timestamp": _now_iso()}
+    return {"status": "healthy", "service": "orion-backend", "version": "3.0.0", "timestamp": _now_iso()}
 
 
 @app.get("/api/v1/system/status", tags=["system"])

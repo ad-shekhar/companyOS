@@ -33,9 +33,9 @@ def seed_graph_db(db_path: str):
                 ("team:platform-team", "TEAM", "platform-team", json.dumps({"lead": "Sarah Chen", "channel": "#ops-platform"})),
                 ("team:billing-team", "TEAM", "billing-team", json.dumps({"lead": "Michael Brown", "channel": "#ops-billing"})),
                 
-                ("developer:alex-rivera", "DEVELOPER", "Alex Rivera", json.dumps({"email": "alex.r@companyos.internal", "github": "alexr-ops"})),
-                ("developer:sarah-chen", "DEVELOPER", "Sarah Chen", json.dumps({"email": "sarah.c@companyos.internal", "github": "schen-dev"})),
-                ("developer:michael-brown", "DEVELOPER", "Michael Brown", json.dumps({"email": "michael.b@companyos.internal", "github": "mbrown-dev"}))
+                ("developer:alex-rivera", "DEVELOPER", "Alex Rivera", json.dumps({"email": "alex.r@orion.internal", "github": "alexr-ops"})),
+                ("developer:sarah-chen", "DEVELOPER", "Sarah Chen", json.dumps({"email": "sarah.c@orion.internal", "github": "schen-dev"})),
+                ("developer:michael-brown", "DEVELOPER", "Michael Brown", json.dumps({"email": "michael.b@orion.internal", "github": "mbrown-dev"}))
             ]
             
             cursor.executemany(

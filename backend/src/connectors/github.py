@@ -20,13 +20,13 @@ class GitHubConnector(BaseConnector):
             mock_issues = [
                 {
                     "title": f"Memory leak identified in {service} session handler",
-                    "html_url": "https://github.com/companyos/services/issues/143",
+                    "html_url": "https://github.com/orion/services/issues/143",
                     "state": "open",
                     "number": 143
                 },
                 {
                     "title": f"Config parsing logic crash in {service} on environment switch",
-                    "html_url": "https://github.com/companyos/services/issues/82",
+                    "html_url": "https://github.com/orion/services/issues/82",
                     "state": "closed",
                     "number": 82
                 }

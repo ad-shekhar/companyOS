@@ -1,14 +1,14 @@
-# 📖 CompanyOS: Simply Explained
+# 📖 Orion: Simply Explained
 
-Welcome to the layman-friendly guide for CompanyOS. This document explains what CompanyOS is, what it does, and how all its parts work together behind the scenes—using simple, everyday language.
+Welcome to the layman-friendly guide for Orion. This document explains what Orion is, what it does, and how all its parts work together behind the scenes—using simple, everyday language.
 
 ---
 
-## 🌟 What is CompanyOS?
+## 🌟 What is Orion?
 
 Imagine a large factory where machines occasionally break down. In a normal factory, when an alarm goes off, a human engineer has to wake up, look at manuals, log into different systems, figure out what went wrong, and then fix it.
 
-**CompanyOS is like an automated helper for those engineers.** 
+**Orion is like an automated helper for those engineers.** 
 It behaves like a smart, digital co-pilot that:
 1. **Notices** when an alarm goes off.
 2. **Researches** past cases to see if this has happened before.
@@ -20,7 +20,7 @@ It behaves like a smart, digital co-pilot that:
 
 ## 🩺 The Five-Step Assembly Line (The Flow)
 
-CompanyOS doesn't just run around randomly. It processes every alarm through a strict 5-step assembly line (called a **State Graph**). 
+Orion doesn't just run around randomly. It processes every alarm through a strict 5-step assembly line (called a **State Graph**). 
 
 Think of this like a patient walking into an emergency clinic:
 
@@ -61,15 +61,15 @@ Think of this like a patient walking into an emergency clinic:
 ## ⚙️ The Components: Under the Hood
 
 ### 1. The Playbook Registry (YAML Files)
-Instead of writing new software code for every different type of issue, CompanyOS uses simple blueprint text files (called **YAML** configurations). 
+Instead of writing new software code for every different type of issue, Orion uses simple blueprint text files (called **YAML** configurations). 
 * Think of these like **instruction manuals** for different jobs. 
 * We have an `incident-response.yaml` manual for fixing server crashes, and a `cost-optimization.yaml` manual for cleaning up unused resources to save money. If we want a new compliance auditor workflow, we just write a new text manual, and the engine loads it automatically.
 
 ### 2. The Multi-Tier Memory (How the Brain Remembers)
-CompanyOS has a "dual-brain" storage system:
+Orion has a "dual-brain" storage system:
 
 * **The Ledger Brain (SQLite Database)**:
-  * This is like a **structured spreadsheet** (`companyos.db`). It records simple lists: who is logged in, the active alarm logs, and the history of human decisions. Every time a human clicks "Approve" or "Reject", it logs: *“Operator X rejected proposed Fix Y at 3:15 PM.”*
+  * This is like a **structured spreadsheet** (`orion.db`). It records simple lists: who is logged in, the active alarm logs, and the history of human decisions. Every time a human clicks "Approve" or "Reject", it logs: *“Operator X rejected proposed Fix Y at 3:15 PM.”*
 * **The Vibe & Semantic Brain (Qdrant Vector Database)**:
   * Traditional search matches exact keywords. Vector search matches **meanings and vibes**. If an alarm says *"Database exhausted"* and a past alarm says *"Database run out of connections"*, the Vibe Brain knows they mean the same thing, even though the words are different.
 
@@ -77,12 +77,12 @@ CompanyOS has a "dual-brain" storage system:
 
 ## 🚫 The Negative Learning Loop (Learning from Mistakes)
 
-One of the smartest features of CompanyOS is that it **learns when it is wrong**.
+One of the smartest features of Orion is that it **learns when it is wrong**.
 
 If the AI suggests a fix (e.g., *"Let's restart the database server"*), and the human engineer looks at it and clicks **"No, skip this fix"**:
-1. CompanyOS asks the engineer: *"Why are you rejecting this?"*
+1. Orion asks the engineer: *"Why are you rejecting this?"*
 2. The engineer types: *"The database isn't the bottleneck, our database is healthy; the cache layer is what timed out."*
-3. CompanyOS immediately saves this rejection feedback as a **negative memory** in the Qdrant database.
+3. Orion immediately saves this rejection feedback as a **negative memory** in the Qdrant database.
 4. Next time a similar alarm triggers, the Research Agent pulls up this negative memory. It passes a warning to the Synthesis Agent: 
    > *"WARNING: Last time this happened, the operator rejected a database restart because the cache layer was the actual culprit. Do not suggest a database restart; try something else."*
 
@@ -92,7 +92,7 @@ This ensures the AI never recommends a bad fix twice.
 
 ## 🌳 The Relationship Map (The Property Graph)
 
-A system is not just a list of names; everything is connected. To help the AI understand these connections, CompanyOS keeps a simple **Family Tree (Property Graph)** in SQLite:
+A system is not just a list of names; everything is connected. To help the AI understand these connections, Orion keeps a simple **Family Tree (Property Graph)** in SQLite:
 
 * **Nodes (The Entities)**: Services, Databases, Teams, and Developers.
 * **Edges (The Connections)**: 

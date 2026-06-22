@@ -154,7 +154,7 @@ export default function DashboardPage() {
       setStatus(sys);
       setError(null);
     } catch {
-      setError('Cannot connect to CompanyOS backend. Make sure it\'s running on port 8001.');
+      setError('Cannot connect to Orion backend. Make sure it\'s running on port 8001.');
     } finally {
       setLoading(false);
     }
