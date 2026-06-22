@@ -36,6 +36,10 @@ class VectorDB:
         self.client: Optional[QdrantClient] = None
         self.embeddings = None
         self.dimension = DIMENSION
+        # True only when real (semantic) embeddings are active. With the hash-based
+        # DummyEmbedder, similarity scores are NOT meaningful, so consumers must not
+        # gate decisions on _score in that mode.
+        self.semantic_embeddings = False
 
         # Initialize Embeddings
         if settings.GEMINI_API_KEY:
@@ -48,6 +52,7 @@ class VectorDB:
                 # Test the embedder with a short probe to detect API errors early
                 embedder.embed_query("test")
                 self.embeddings = embedder
+                self.semantic_embeddings = True
                 logger.info("Initialized Google Gemini embedding-001 Embeddings.")
             except Exception as e:
                 logger.warning(f"Gemini Embeddings not available ({type(e).__name__}: {str(e)[:80]}). Using local DummyEmbedder.")

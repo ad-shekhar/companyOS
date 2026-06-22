@@ -5,7 +5,7 @@ from typing import TypedDict, List, Dict, Any, Optional
 from langgraph.graph import StateGraph, END
 from langgraph.checkpoint.memory import MemorySaver
 from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_core.messages import SystemMessage, HumanMessage
+from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
 from src.config import settings
 from src.database.vector_db import vector_db
 from src.connectors.hub import connector_hub
@@ -101,6 +101,34 @@ def _extract_action_concepts(text: str) -> List[str]:
     return found
 
 
+# Minimum cosine similarity for a past rejection to HARD-suppress a fix when real
+# (semantic) embeddings are active. Below this it is advisory only. Tunable.
+REJECTION_RELEVANCE_THRESHOLD = 0.55
+
+
+def _annotate_rejection_relevance(rejections: List[Dict[str, Any]], current_service: str) -> List[Dict[str, Any]]:
+    """Flag each rejection as binding (hard-avoid) vs advisory (caution only).
+
+    A rejection only binds when it is actually relevant to THIS incident — which
+    prevents a shared keyword from suppressing a genuinely different, valid fix:
+      - semantic embeddings on  → bind on similarity score (meaning-based)
+      - dummy embeddings (offline) → scores are meaningless, so bind only when the
+        rejection was recorded on the SAME service (a deterministic relevance proxy)
+    Anything not binding is advisory: shown to the operator, never used to suppress.
+    """
+    semantic = getattr(vector_db, "semantic_embeddings", False)
+    annotated = []
+    for r in rejections:
+        r = dict(r)
+        if semantic:
+            r["_binding"] = float(r.get("_score", 0)) >= REJECTION_RELEVANCE_THRESHOLD
+        else:
+            rej_service = r.get("service", "")
+            r["_binding"] = bool(current_service) and bool(rej_service) and rej_service == current_service
+        annotated.append(r)
+    return annotated
+
+
 # ─── Node 1: Monitor / Parse Alert ───────────────────────────────────────────
 
 def monitor_node(state: IncidentState) -> Dict[str, Any]:
@@ -133,12 +161,15 @@ def research_node(state: IncidentState) -> Dict[str, Any]:
     brain_hits = [s for s in similar if s.get("_source_collection") == "brain"]
     incident_hits = [s for s in similar if s.get("_source_collection") == "incidents"]
     rejections = vector_db.search_similar_rejections(state['alert_description'], limit=3)
+    rejections = _annotate_rejection_relevance(rejections, state.get("service", ""))
+    binding_count = sum(1 for r in rejections if r.get("_binding"))
 
     msg = (
         f"DataBrain dual-search complete: "
         f"{len(incident_hits)} historical incident match(es), "
         f"{len(brain_hits)} knowledge brain document match(es), "
-        f"{len(rejections)} historic operator rejection(s)."
+        f"{len(rejections)} historic operator rejection(s) "
+        f"({binding_count} relevant to this incident)."
     )
     logger.info(f"[{state['id']}] {msg}")
 
@@ -182,6 +213,36 @@ def enrichment_node(state: IncidentState) -> Dict[str, Any]:
 
 # ─── Node 4: Synthesis (RCA + Remediation) ───────────────────────────────────
 
+def _parse_llm_synthesis(full_response: str, confidence_score: int = 50,
+                         risk_level: str = "medium", estimated_fix_time: str = "unknown"):
+    """Parse the structured LLM diagnosis into (rca, action, confidence, risk, eta)."""
+    rca_text = ""
+    suggested_action = ""
+    if "### Suggested Remediation Action" in full_response:
+        parts = full_response.split("### Suggested Remediation Action")
+        rca_text = parts[0].replace("### Root Cause Analysis (RCA)", "").strip()
+        rest = parts[1]
+        if "### Confidence & Risk Assessment" in rest:
+            action_part, assessment_part = rest.split("### Confidence & Risk Assessment")
+            suggested_action = action_part.strip()
+            for line in assessment_part.splitlines():
+                if "Confidence:" in line:
+                    try:
+                        confidence_score = int(line.split(":")[1].strip().replace("%", "").split()[0])
+                    except Exception:
+                        pass
+                elif "Risk Level:" in line:
+                    risk_level = line.split(":", 1)[1].strip().lower().split()[0]
+                elif "Estimated Fix Time:" in line:
+                    estimated_fix_time = line.split(":", 1)[1].strip()
+        else:
+            suggested_action = rest.strip()
+    else:
+        rca_text = full_response
+        suggested_action = "Restart service and check recent configuration rollouts."
+    return rca_text, suggested_action, confidence_score, risk_level, estimated_fix_time
+
+
 def synthesis_node(state: IncidentState) -> Dict[str, Any]:
     logger.info(f"[{state['id']}] Synthesis Node: Drafting RCA and suggested action.")
 
@@ -199,13 +260,16 @@ def synthesis_node(state: IncidentState) -> Dict[str, Any]:
     github_ctx = state.get("github_context", "")
 
     rejections = state.get("similar_rejections", [])
+    binding = [r for r in rejections if r.get("_binding")]
+    advisory = [r for r in rejections if not r.get("_binding")]
 
     # Learning loop: extract the remediation *concepts* behind each rejected fix
-    # (e.g. "circuit breaker") so the agent avoids the approach — not just the
-    # verbatim text — and the operator can see exactly what was suppressed.
+    # so the agent avoids the approach, not just the verbatim text. Only BINDING
+    # rejections (relevant to this incident) hard-suppress; advisory ones are shown
+    # as caution so a genuinely different valid fix is never silently hidden.
     suppressed_actions = []
     forbidden_concepts: List[str] = []
-    for r in rejections:
+    for r in binding:
         concepts = _extract_action_concepts(r.get("rejected_action", ""))
         for c in concepts:
             if c not in forbidden_concepts:
@@ -216,22 +280,39 @@ def synthesis_node(state: IncidentState) -> Dict[str, Any]:
             "service": r.get("service", ""),
             "score": round(float(r.get("_score", 0)), 3),
             "concepts": concepts,
+            "binding": True,
+        })
+    for r in advisory:
+        suppressed_actions.append({
+            "rejected_action": r.get("rejected_action", ""),
+            "rejection_reason": r.get("rejection_reason", ""),
+            "service": r.get("service", ""),
+            "score": round(float(r.get("_score", 0)), 3),
+            "concepts": _extract_action_concepts(r.get("rejected_action", "")),
+            "binding": False,
         })
 
     rejection_ctx = ""
-    if rejections:
-        rejection_ctx += "\n=== WARNING: PREVIOUSLY REJECTED ACTIONS ===\n"
-        for r in rejections:
+    if binding:
+        rejection_ctx += "\n=== HARD CONSTRAINT: PREVIOUSLY REJECTED ACTIONS (relevant to this incident) ===\n"
+        for r in binding:
             rejection_ctx += (
                 f"- DO NOT suggest: '{r.get('rejected_action')}'\n"
                 f"  Reason for operator rejection: '{r.get('rejection_reason')}'\n"
             )
         if forbidden_concepts:
             rejection_ctx += (
-                "Specifically, you MUST NOT propose any remediation involving: "
+                "You MUST NOT propose any remediation involving: "
                 + ", ".join(forbidden_concepts) + ".\n"
             )
         rejection_ctx += "Propose a DIFFERENT remediation that avoids the approaches above.\n"
+    if advisory:
+        rejection_ctx += "\n=== CAUTION: similar fixes rejected in other contexts (use judgment) ===\n"
+        for r in advisory:
+            rejection_ctx += (
+                f"- A similar fix was rejected on service '{r.get('service') or 'unknown'}' "
+                f"(reason: '{r.get('rejection_reason')}'). Reconsider only if it genuinely applies here.\n"
+            )
 
     from src.database.graph_db import get_incident_neighborhood
     topology_ctx = get_incident_neighborhood(settings.SQLITE_DB_PATH, state.get("service", "unknown"))
@@ -283,37 +364,30 @@ Generate the structured diagnosis:"""
                 temperature=0.1,
                 max_retries=1,   # fail fast → fallback to rule-based synthesis
             )
-            response = llm.invoke([
+            messages = [
                 SystemMessage(content=prompt_system),
-                HumanMessage(content=prompt_human)
-            ])
-            full_response = response.content
+                HumanMessage(content=prompt_human),
+            ]
+            full_response = llm.invoke(messages).content
             llm_used = True
+            rca_text, suggested_action, confidence_score, risk_level, estimated_fix_time = \
+                _parse_llm_synthesis(full_response, confidence_score, risk_level, estimated_fix_time)
 
-            # Parse sections
-            if "### Suggested Remediation Action" in full_response:
-                parts = full_response.split("### Suggested Remediation Action")
-                rca_text = parts[0].replace("### Root Cause Analysis (RCA)", "").strip()
-                rest = parts[1]
-                if "### Confidence & Risk Assessment" in rest:
-                    action_part, assessment_part = rest.split("### Confidence & Risk Assessment")
-                    suggested_action = action_part.strip()
-                    # Parse confidence, risk, ETA
-                    for line in assessment_part.splitlines():
-                        if "Confidence:" in line:
-                            try:
-                                confidence_score = int(line.split(":")[1].strip().replace("%", "").split()[0])
-                            except Exception:
-                                pass
-                        elif "Risk Level:" in line:
-                            risk_level = line.split(":", 1)[1].strip().lower().split()[0]
-                        elif "Estimated Fix Time:" in line:
-                            estimated_fix_time = line.split(":", 1)[1].strip()
-                else:
-                    suggested_action = rest.strip()
-            else:
-                rca_text = full_response
-                suggested_action = "Restart service and check recent configuration rollouts."
+            # Self-correction ("LLM judge"): if the model STILL reused a forbidden
+            # approach, call it out and regenerate once. Cheap insurance against the
+            # model ignoring the hard constraint.
+            if forbidden_concepts:
+                violated = [c for c in forbidden_concepts if c in _extract_action_concepts(suggested_action)]
+                if violated:
+                    logger.info(f"[{state['id']}] LLM reused forbidden approach(es) {violated}; regenerating once.")
+                    correction = HumanMessage(content=(
+                        f"Your proposed remediation still involves: {', '.join(violated)}. "
+                        f"These approaches were explicitly rejected by the operator. Regenerate the FULL "
+                        f"structured diagnosis using a completely different approach that avoids them."
+                    ))
+                    full_response = llm.invoke(messages + [AIMessage(content=full_response), correction]).content
+                    rca_text, suggested_action, confidence_score, risk_level, estimated_fix_time = \
+                        _parse_llm_synthesis(full_response, confidence_score, risk_level, estimated_fix_time)
 
         except Exception as e:
             logger.error(f"Gemini generation failed: {e}. Using fallback.")
@@ -331,10 +405,14 @@ Generate the structured diagnosis:"""
         f"Synthesis complete ({'Gemini 2.5 Flash' if llm_used else 'Rule-based fallback'}). "
         f"Confidence: {confidence_score}% | Risk: {risk_level}. Awaiting human approval."
     )
-    if suppressed_actions:
+    if binding:
         timeline_msg += (
-            f" 🧠 Learning loop active: avoided {len(suppressed_actions)} "
+            f" 🧠 Learning loop active: avoided {len(binding)} relevant "
             f"previously-rejected fix(es) and proposed a different remediation."
+        )
+    elif advisory:
+        timeline_msg += (
+            f" 🧠 Noted {len(advisory)} rejection(s) from other contexts (advisory only)."
         )
 
     return {
@@ -353,7 +431,9 @@ Generate the structured diagnosis:"""
 
 def _generate_fallback_synthesis(state: IncidentState):
     similars = state.get("similar_incidents", [])
-    rejections = state.get("similar_rejections", [])
+    # Only BINDING rejections (relevant to this incident) suppress a fix; advisory
+    # ones must not hide a genuinely different valid remediation.
+    rejections = [r for r in state.get("similar_rejections", []) if r.get("_binding")]
 
     # Concepts the operator has already rejected — avoid this whole class of fix.
     forbidden_concepts: List[str] = []
