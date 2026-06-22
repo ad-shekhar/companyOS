@@ -64,6 +64,8 @@ export interface SuppressedAction {
   rejection_reason: string;
   service: string;
   score: number;
+  /** Remediation approaches detected in the rejected fix (e.g. "circuit breaker"). */
+  concepts?: string[];
 }
 
 export interface SimilarIncident {

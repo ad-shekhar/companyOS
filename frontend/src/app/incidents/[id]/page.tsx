@@ -730,7 +730,23 @@ export default function IncidentDetailPage() {
                               <p className="text-sm font-medium line-through" style={{ color: 'var(--text-2)' }}>
                                 {s.rejected_action}
                               </p>
-                              <p className="text-xs mt-1" style={{ color: 'var(--text-3)' }}>
+                              {s.concepts && s.concepts.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                                  <span className="text-[10px] uppercase tracking-widest" style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>
+                                    Avoided
+                                  </span>
+                                  {s.concepts.map((c, ci) => (
+                                    <span
+                                      key={ci}
+                                      className="text-[11px] font-medium px-2 py-0.5 rounded-full capitalize"
+                                      style={{ background: 'rgba(168,85,247,0.14)', color: '#C084FC', border: '1px solid rgba(168,85,247,0.3)' }}
+                                    >
+                                      {c}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              <p className="text-xs mt-2" style={{ color: 'var(--text-3)' }}>
                                 Rejected before{s.service ? ` on ${s.service}` : ''}: “{s.rejection_reason}”
                               </p>
                             </div>
