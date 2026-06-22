@@ -102,8 +102,10 @@ def _extract_action_concepts(text: str) -> List[str]:
 
 
 # Minimum cosine similarity for a past rejection to HARD-suppress a fix when real
-# (semantic) embeddings are active. Below this it is advisory only. Tunable.
-REJECTION_RELEVANCE_THRESHOLD = 0.55
+# (semantic) embeddings are active. Below this it is advisory only.
+# Calibrated against gemini-embedding-001 (768-dim): related incidents score ~0.80,
+# while unrelated infra alerts cluster ~0.59-0.63, so 0.72 separates them with margin.
+REJECTION_RELEVANCE_THRESHOLD = 0.72
 
 
 def _annotate_rejection_relevance(rejections: List[Dict[str, Any]], current_service: str) -> List[Dict[str, Any]]:

@@ -46,14 +46,16 @@ class VectorDB:
             try:
                 from langchain_google_genai import GoogleGenerativeAIEmbeddings
                 embedder = GoogleGenerativeAIEmbeddings(
-                    model="models/embedding-001",
-                    google_api_key=settings.GEMINI_API_KEY
+                    model="models/gemini-embedding-001",
+                    google_api_key=settings.GEMINI_API_KEY,
+                    # Pin to 768 dims to match the Qdrant collections (model defaults to 3072).
+                    output_dimensionality=self.dimension,
                 )
                 # Test the embedder with a short probe to detect API errors early
                 embedder.embed_query("test")
                 self.embeddings = embedder
                 self.semantic_embeddings = True
-                logger.info("Initialized Google Gemini embedding-001 Embeddings.")
+                logger.info("Initialized Google Gemini gemini-embedding-001 Embeddings (768-dim).")
             except Exception as e:
                 logger.warning(f"Gemini Embeddings not available ({type(e).__name__}: {str(e)[:80]}). Using local DummyEmbedder.")
                 self.embeddings = DummyEmbedder(self.dimension)
