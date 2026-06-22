@@ -48,6 +48,8 @@ export interface Incident {
   confidence_score: number;
   risk_level: string;
   estimated_fix_time: string;
+  estimated_savings?: string;
+  workflow_id?: string;
   suppressed_actions?: SuppressedAction[];
   status: 'triggered' | 'researched' | 'synthesized' | 'pending_approval' | 'approved' | 'rejected' | 'completed';
   approved: boolean | null;
