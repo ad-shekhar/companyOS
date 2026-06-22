@@ -219,7 +219,11 @@ def enrichment_node(state: IncidentState) -> Dict[str, Any]:
 
 def _parse_llm_synthesis(full_response: str, confidence_score: int = 50,
                          risk_level: str = "medium", estimated_fix_time: str = "unknown"):
-    """Parse the structured LLM diagnosis into (rca, action, confidence, risk, eta)."""
+    """Parse the structured LLM diagnosis into (rca, action, confidence, risk, eta).
+
+    Tolerant of markdown formatting drift — bold (**Confidence:** 90%), alternate
+    labels ("Confidence Score:"), or a missing assessment header — which the old
+    line-split parser silently dropped (defaulting confidence to 50)."""
     rca_text = ""
     suggested_action = ""
     if "### Suggested Remediation Action" in full_response:
@@ -227,23 +231,23 @@ def _parse_llm_synthesis(full_response: str, confidence_score: int = 50,
         rca_text = parts[0].replace("### Root Cause Analysis (RCA)", "").strip()
         rest = parts[1]
         if "### Confidence & Risk Assessment" in rest:
-            action_part, assessment_part = rest.split("### Confidence & Risk Assessment")
-            suggested_action = action_part.strip()
-            for line in assessment_part.splitlines():
-                if "Confidence:" in line:
-                    try:
-                        confidence_score = int(line.split(":")[1].strip().replace("%", "").split()[0])
-                    except Exception:
-                        pass
-                elif "Risk Level:" in line:
-                    risk_level = line.split(":", 1)[1].strip().lower().split()[0]
-                elif "Estimated Fix Time:" in line:
-                    estimated_fix_time = line.split(":", 1)[1].strip()
+            suggested_action = rest.split("### Confidence & Risk Assessment")[0].strip()
         else:
             suggested_action = rest.strip()
     else:
         rca_text = full_response
         suggested_action = "Restart service and check recent configuration rollouts."
+
+    # Extract assessment fields by regex over the whole response (format-tolerant).
+    m = re.search(r"confidence[^0-9\n]{0,20}(\d{1,3})", full_response, re.IGNORECASE)
+    if m:
+        confidence_score = max(0, min(100, int(m.group(1))))
+    m = re.search(r"risk\s*level[^a-zA-Z\n]{0,12}(low|medium|high|critical)", full_response, re.IGNORECASE)
+    if m:
+        risk_level = m.group(1).lower()
+    m = re.search(r"fix\s*time[^a-zA-Z0-9\n~<]{0,10}([~<]?\s*\d[^\n.]*)", full_response, re.IGNORECASE)
+    if m:
+        estimated_fix_time = m.group(1).strip()
     return rca_text, suggested_action, confidence_score, risk_level, estimated_fix_time
 
 
