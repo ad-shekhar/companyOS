@@ -698,64 +698,94 @@ export default function IncidentDetailPage() {
                   </div>
                 )}
 
-                {/* Learning loop — previously-rejected fixes the agent avoided */}
-                {incident.suppressed_actions && incident.suppressed_actions.length > 0 && (
-                  <div
-                    className="mb-6 rounded-xl p-4"
-                    style={{ background: 'rgba(168,85,247,0.08)', border: '1px solid rgba(168,85,247,0.35)' }}
-                  >
-                    <div className="flex items-center gap-2 mb-2">
-                      <Brain className="w-4 h-4" style={{ color: '#C084FC' }} />
-                      <p
-                        className="text-xs font-bold uppercase tracking-widest"
-                        style={{ color: '#C084FC', fontFamily: 'var(--font-mono)' }}
-                      >
-                        Learning loop active
-                      </p>
-                    </div>
-                    <p className="text-sm mb-3" style={{ color: 'var(--text-2)' }}>
-                      Orion avoided {incident.suppressed_actions.length} previously-rejected
-                      {incident.suppressed_actions.length === 1 ? ' fix' : ' fixes'} and proposed a different remediation.
-                    </p>
-                    <div className="flex flex-col gap-2">
-                      {incident.suppressed_actions.map((s, i) => (
+                {/* Learning loop — relevant rejected fixes the agent hard-avoided */}
+                {(() => {
+                  const all = incident.suppressed_actions ?? [];
+                  const binding = all.filter((s) => s.binding !== false);
+                  const advisory = all.filter((s) => s.binding === false);
+                  return (
+                    <>
+                      {binding.length > 0 && (
                         <div
-                          key={i}
-                          className="rounded-lg p-3"
-                          style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                          className="mb-6 rounded-xl p-4"
+                          style={{ background: 'rgba(168,85,247,0.08)', border: '1px solid rgba(168,85,247,0.35)' }}
                         >
-                          <div className="flex items-start gap-2">
-                            <X className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" style={{ color: '#FCA5A5' }} />
-                            <div className="min-w-0">
-                              <p className="text-sm font-medium line-through" style={{ color: 'var(--text-2)' }}>
-                                {s.rejected_action}
-                              </p>
-                              {s.concepts && s.concepts.length > 0 && (
-                                <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                                  <span className="text-[10px] uppercase tracking-widest" style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>
-                                    Avoided
-                                  </span>
-                                  {s.concepts.map((c, ci) => (
-                                    <span
-                                      key={ci}
-                                      className="text-[11px] font-medium px-2 py-0.5 rounded-full capitalize"
-                                      style={{ background: 'rgba(168,85,247,0.14)', color: '#C084FC', border: '1px solid rgba(168,85,247,0.3)' }}
-                                    >
-                                      {c}
-                                    </span>
-                                  ))}
+                          <div className="flex items-center gap-2 mb-2">
+                            <Brain className="w-4 h-4" style={{ color: '#C084FC' }} />
+                            <p className="text-xs font-bold uppercase tracking-widest" style={{ color: '#C084FC', fontFamily: 'var(--font-mono)' }}>
+                              Learning loop active
+                            </p>
+                          </div>
+                          <p className="text-sm mb-3" style={{ color: 'var(--text-2)' }}>
+                            Orion avoided {binding.length} previously-rejected
+                            {binding.length === 1 ? ' fix' : ' fixes'} and proposed a different remediation.
+                          </p>
+                          <div className="flex flex-col gap-2">
+                            {binding.map((s, i) => (
+                              <div key={i} className="rounded-lg p-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                                <div className="flex items-start gap-2">
+                                  <X className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" style={{ color: '#FCA5A5' }} />
+                                  <div className="min-w-0">
+                                    <p className="text-sm font-medium line-through" style={{ color: 'var(--text-2)' }}>
+                                      {s.rejected_action}
+                                    </p>
+                                    {s.concepts && s.concepts.length > 0 && (
+                                      <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                                        <span className="text-[10px] uppercase tracking-widest" style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>
+                                          Avoided
+                                        </span>
+                                        {s.concepts.map((c, ci) => (
+                                          <span
+                                            key={ci}
+                                            className="text-[11px] font-medium px-2 py-0.5 rounded-full capitalize"
+                                            style={{ background: 'rgba(168,85,247,0.14)', color: '#C084FC', border: '1px solid rgba(168,85,247,0.3)' }}
+                                          >
+                                            {c}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                    <p className="text-xs mt-2" style={{ color: 'var(--text-3)' }}>
+                                      Rejected before{s.service ? ` on ${s.service}` : ''}: “{s.rejection_reason}”
+                                    </p>
+                                  </div>
                                 </div>
-                              )}
-                              <p className="text-xs mt-2" style={{ color: 'var(--text-3)' }}>
-                                Rejected before{s.service ? ` on ${s.service}` : ''}: “{s.rejection_reason}”
-                              </p>
-                            </div>
+                              </div>
+                            ))}
                           </div>
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                      )}
+
+                      {advisory.length > 0 && (
+                        <div
+                          className="mb-6 rounded-xl p-4"
+                          style={{ background: 'rgba(245,158,11,0.07)', border: '1px solid rgba(245,158,11,0.3)' }}
+                        >
+                          <div className="flex items-center gap-2 mb-2">
+                            <AlertTriangle className="w-4 h-4" style={{ color: '#F59E0B' }} />
+                            <p className="text-xs font-bold uppercase tracking-widest" style={{ color: '#FDE68A', fontFamily: 'var(--font-mono)' }}>
+                              Heads-up — rejected in another context
+                            </p>
+                          </div>
+                          <p className="text-sm mb-3" style={{ color: 'var(--text-2)' }}>
+                            Similar {advisory.length === 1 ? 'fix was' : 'fixes were'} rejected before, but on a different
+                            service — shown for context, not blocked. Use your judgment.
+                          </p>
+                          <div className="flex flex-col gap-2">
+                            {advisory.map((s, i) => (
+                              <div key={i} className="rounded-lg p-3" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                                <p className="text-sm" style={{ color: 'var(--text-2)' }}>{s.rejected_action}</p>
+                                <p className="text-xs mt-1.5" style={{ color: 'var(--text-3)' }}>
+                                  Rejected before{s.service ? ` on ${s.service}` : ''}: “{s.rejection_reason}”
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
 
                 {/* Decision buttons */}
                 {!showRejectionForm ? (

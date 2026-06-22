@@ -66,6 +66,8 @@ export interface SuppressedAction {
   score: number;
   /** Remediation approaches detected in the rejected fix (e.g. "circuit breaker"). */
   concepts?: string[];
+  /** True = relevant to this incident and hard-suppressed; false = advisory caution only. */
+  binding?: boolean;
 }
 
 export interface SimilarIncident {
