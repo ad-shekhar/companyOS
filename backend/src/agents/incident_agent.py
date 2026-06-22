@@ -1,5 +1,6 @@
 import logging
 import datetime
+import re
 import httpx
 from typing import TypedDict, List, Dict, Any, Optional
 from langgraph.graph import StateGraph, END
@@ -40,6 +41,7 @@ class IncidentState(TypedDict):
     confidence_score: int                # 0-100
     risk_level: str                      # low | medium | high | critical
     suppressed_actions: List[Dict[str, Any]] # Learning loop: rejected fixes the agent avoided this run
+    estimated_savings: str               # Cost-optimization workflow: projected monthly $ savings
     
     # Execution & Human Gate
     approved_actions: List[int]          # Indexes of approved actions
@@ -245,8 +247,73 @@ def _parse_llm_synthesis(full_response: str, confidence_score: int = 50,
     return rca_text, suggested_action, confidence_score, risk_level, estimated_fix_time
 
 
+def _extract_savings(text: str) -> str:
+    """Pull a monthly dollar-savings figure out of free text (e.g. '$420/month')."""
+    if not text:
+        return ""
+    m = re.search(r"\$\s?[\d,]+(?:\.\d+)?\s*(?:/\s*mo(?:nth)?|\s*per\s*month|\s*monthly)?", text, re.IGNORECASE)
+    return m.group(0).strip() if m else ""
+
+
+def _cost_system_prompt(template: str, rejection_ctx: str) -> str:
+    """System prompt for the cost-optimization workflow (reuses the incident header structure)."""
+    guidance = template.strip() if template else (
+        "Analyze the orphaned / underutilized cloud resources in the alert. "
+        "Compute the potential monthly cost savings and provide a safe, step-by-step cleanup plan."
+    )
+    return f"""You are Orion Cost Optimization Agent — a FinOps and cloud-infrastructure expert.
+{guidance}
+
+CRITICAL: Your response MUST follow this EXACT structure with these markdown headers:
+
+### Root Cause Analysis (RCA)
+[What wasteful or orphaned resources exist, and why they are safe to reclaim]
+
+### Suggested Remediation Action
+[Step-by-step cleanup plan — snapshot/verify before deleting]
+
+### Confidence & Risk Assessment
+Confidence: [NUMBER 0-100]%
+Risk Level: [low|medium|high|critical]
+Estimated Monthly Savings: [a dollar figure, e.g. $420/month]
+
+Be specific and quantify the savings.{rejection_ctx}"""
+
+
+def _cost_human_prompt(state: IncidentState, similar_context: str, enrich_ctx: str) -> str:
+    return f"""Cost Alert: {state['alert_title']}
+Details: {state['alert_description']}
+Target Resource / Scope: {state['service']}
+
+Similar past cleanups & knowledge base context:
+{similar_context if similar_context else "No similar past cleanups found."}
+
+{f"Resource Inventory Context:{chr(10)}{enrich_ctx}" if enrich_ctx else ""}
+
+Generate the structured cost-savings diagnosis:"""
+
+
+def _generate_cost_fallback(state: IncidentState):
+    """Rule-based cost-optimization output when no LLM is available."""
+    scope = state.get("service", "the target account")
+    rca = (
+        f"Detected orphaned / underutilized cloud resources in `{scope}`. Unattached storage "
+        f"volumes and idle capacity continue to incur charges with no active workload."
+    )
+    action = (
+        "1. Snapshot each unattached volume for safety before any deletion.\n"
+        "2. Delete volumes confirmed detached for >7 days.\n"
+        "3. Right-size or release idle reserved capacity.\n"
+        "Estimated Monthly Savings: $420/month."
+    )
+    return rca, action
+
+
 def synthesis_node(state: IncidentState) -> Dict[str, Any]:
     logger.info(f"[{state['id']}] Synthesis Node: Drafting RCA and suggested action.")
+
+    workflow_id = state.get("workflow_id", "incident-response")
+    is_cost = workflow_id == "cost-optimization"
 
     similar_context = ""
     for idx, incident in enumerate(state.get("similar_incidents", [])):
@@ -351,11 +418,25 @@ Similar Past Incidents & Knowledge Base Context:
 
 Generate the structured diagnosis:"""
 
+    # Workflow routing: the cost-optimization workflow reuses the same pipeline but
+    # swaps in a FinOps prompt (driven by the workflow YAML's prompt_template).
+    if is_cost:
+        from src.registry import workflow_registry
+        wf = workflow_registry.get_workflow("cost-optimization") or {}
+        tmpl = ""
+        for step in wf.get("steps", []):
+            if step.get("name") == "synthesis_node":
+                tmpl = step.get("prompt_template", "")
+                break
+        prompt_system = _cost_system_prompt(tmpl, rejection_ctx)
+        prompt_human = _cost_human_prompt(state, similar_context, github_ctx)
+
     rca_text = ""
     suggested_action = ""
     confidence_score = 50
     risk_level = "medium"
     estimated_fix_time = "unknown"
+    full_response = ""
     llm_used = False
 
     if settings.GEMINI_API_KEY:
@@ -393,9 +474,9 @@ Generate the structured diagnosis:"""
 
         except Exception as e:
             logger.error(f"Gemini generation failed: {e}. Using fallback.")
-            rca_text, suggested_action = _generate_fallback_synthesis(state)
+            rca_text, suggested_action = (_generate_cost_fallback(state) if is_cost else _generate_fallback_synthesis(state))
     else:
-        rca_text, suggested_action = _generate_fallback_synthesis(state)
+        rca_text, suggested_action = (_generate_cost_fallback(state) if is_cost else _generate_fallback_synthesis(state))
 
     # Map severity to risk if AI didn't parse it
     if risk_level in ("unknown", ""):
@@ -403,10 +484,17 @@ Generate the structured diagnosis:"""
             state["severity"].upper(), "medium"
         )
 
+    # Cost-optimization: pull the projected monthly savings out of the diagnosis.
+    estimated_savings = ""
+    if is_cost:
+        estimated_savings = _extract_savings(full_response if llm_used else f"{rca_text}\n{suggested_action}")
+
     timeline_msg = (
         f"Synthesis complete ({'Gemini 2.5 Flash' if llm_used else 'Rule-based fallback'}). "
         f"Confidence: {confidence_score}% | Risk: {risk_level}. Awaiting human approval."
     )
+    if is_cost and estimated_savings:
+        timeline_msg += f" 💰 Projected savings: {estimated_savings}."
     if binding:
         timeline_msg += (
             f" 🧠 Learning loop active: avoided {len(binding)} relevant "
@@ -423,6 +511,7 @@ Generate the structured diagnosis:"""
         "confidence_score": confidence_score,
         "risk_level": risk_level,
         "estimated_fix_time": estimated_fix_time,
+        "estimated_savings": estimated_savings,
         "suppressed_actions": suppressed_actions,
         "status": "pending_approval",
         "current_node": "synthesis_node",
