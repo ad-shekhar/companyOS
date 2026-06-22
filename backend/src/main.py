@@ -336,6 +336,7 @@ async def trigger_incident(payload: TriggerIncidentPayload):
         "confidence_score": 0,
         "risk_level": "unknown",
         "estimated_fix_time": "unknown",
+        "estimated_savings": "",
         "suppressed_actions": [],
         "status": "triggered",
         "approved": None,
@@ -441,27 +442,9 @@ async def approve_incident(incident_id: str, payload: ApprovalPayload):
 
     # Fallback: directly simulate action_node execution without LangGraph
     if not graph_resumed:
-        from src.agents.incident_agent import _now_iso as agent_now, _append_timeline
-        
-        if payload.approved:
-            log = (
-                f"[{now}] ✓ EXEC: Initiating remediation for service: {incident['service']}\n"
-                f"[{now}] ✓ ACTION: {incident.get('suggested_action', 'N/A')[:300]}\n"
-                f"[{now}] ✓ VERIFY: Post-remediation health checks passing.\n"
-                f"[{now}] ✓ CONFIDENCE: Diagnosis confidence was {incident.get('confidence_score', 'N/A')}%\n"
-                f"[{now}] ✓ CLOSE: Incident resolved. All systems nominal."
-            )
-            final_status = "completed"
-            tl_msg = f"Remediation executed on {incident['service']}. Incident closed. ✓"
-        else:
-            log = (
-                f"[{now}] ✗ SKIP: Remediation rejected by operator.\n"
-                f"[{now}] ✗ STATUS: Incident remains unresolved. Manual intervention required.\n"
-                f"[{now}] ✗ RECORD: Rejected fix plan saved to audit trail."
-            )
-            final_status = "rejected"
-            tl_msg = "Remediation rejected by operator. Incident marked as skipped."
+        from src.agents.incident_agent import build_remediation_log
 
+        log, tl_msg, final_status = build_remediation_log(incident, payload.approved)
         final_timeline = new_timeline + [{"node": "action_node", "message": tl_msg, "timestamp": now}]
 
         active_incidents[incident_id].update({

@@ -620,6 +620,14 @@ export default function IncidentDetailPage() {
             >
               {incident.service}
             </span>
+            {incident.workflow_id === 'cost-optimization' && (
+              <span
+                className="badge"
+                style={{ background: 'rgba(34,197,94,0.12)', color: '#86EFAC', borderColor: 'rgba(34,197,94,0.3)', fontSize: 11 }}
+              >
+                💰 Cost Optimization
+              </span>
+            )}
           </div>
         </div>
 
@@ -1133,6 +1141,19 @@ export default function IncidentDetailPage() {
                       <span className="text-xs" style={{ color: 'var(--text-2)' }}>Estimated fix time</span>
                       <span className="text-xs font-medium" style={{ color: '#F59E0B', fontFamily: 'var(--font-mono)' }}>
                         {incident.estimated_fix_time}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Projected savings (cost-optimization workflow) */}
+                  {incident.estimated_savings && (
+                    <div
+                      className="flex items-center justify-between rounded-lg px-3 py-2.5 mt-1"
+                      style={{ background: 'rgba(34,197,94,0.10)', border: '1px solid rgba(34,197,94,0.3)' }}
+                    >
+                      <span className="text-xs font-medium" style={{ color: '#86EFAC' }}>💰 Projected savings</span>
+                      <span className="text-sm font-bold" style={{ color: '#22C55E', fontFamily: 'var(--font-display)' }}>
+                        {incident.estimated_savings}
                       </span>
                     </div>
                   )}
