@@ -159,6 +159,34 @@ class VectorDB:
                 "severity": "HIGH",
                 "source_type": "seeded_incident",
             },
+            # ── Past cost-optimization cleanups (history for the cost workflow) ──
+            {
+                "title": "Reclaimed orphaned EBS volumes in us-west-2",
+                "description": "Cost cleanup: 18 unattached EBS volumes (5.1TB) idle for 60+ days were reclaimed after snapshotting, saving ~$510/month.",
+                "rca": "Volumes were left behind when EC2 instances were terminated without a storage lifecycle policy, so they kept accruing charges with no workload.",
+                "remediation_plan": "1. Snapshot each unattached volume for recovery safety.\n2. Delete volumes confirmed detached for >30 days.\n3. Add a scheduled Lambda to auto-flag orphaned volumes weekly.",
+                "service": "aws-account-prod",
+                "severity": "MEDIUM",
+                "source_type": "seeded_cost_cleanup",
+            },
+            {
+                "title": "Decommissioned idle ElastiCache nodes",
+                "description": "Cost cleanup: 3 idle ElastiCache (Redis) nodes with <1% CPU for 45 days were decommissioned, saving ~$280/month.",
+                "rca": "Cache cluster was over-provisioned for a workload that had since been migrated; the spare nodes were never released.",
+                "remediation_plan": "1. Confirm zero active connections over a 7-day window.\n2. Take a final backup, then remove the idle nodes from the replication group.\n3. Right-size the node type to match real traffic.",
+                "service": "aws-account-prod",
+                "severity": "LOW",
+                "source_type": "seeded_cost_cleanup",
+            },
+            {
+                "title": "Released stopped-but-allocated EC2 + unused Elastic IPs",
+                "description": "Cost cleanup: 6 stopped EC2 instances still holding EBS/EIP allocations and 4 unattached Elastic IPs were released, saving ~$190/month.",
+                "rca": "Instances were stopped (not terminated) after a load test and kept reserved storage and Elastic IPs, which continue to bill while idle.",
+                "remediation_plan": "1. Snapshot any data on the stopped instances' volumes.\n2. Terminate the stopped instances and release their EBS volumes.\n3. Release the unattached Elastic IPs.",
+                "service": "aws-account-staging",
+                "severity": "LOW",
+                "source_type": "seeded_cost_cleanup",
+            },
         ]
 
         points = []
