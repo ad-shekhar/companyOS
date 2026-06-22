@@ -164,6 +164,53 @@ export default function AnalyticsPage() {
           </div>
         ) : data ? (
           <>
+            {/* ── Hero Impact Banner ── */}
+            <div
+              className="mb-8 rounded-2xl p-6 sm:p-8"
+              style={{
+                background: 'linear-gradient(120deg, rgba(34,197,94,0.10), rgba(59,130,246,0.08) 55%, transparent)',
+                border: '1px solid rgba(34,197,94,0.25)',
+                position: 'relative', overflow: 'hidden',
+              }}
+            >
+              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-6">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Zap className="w-4 h-4" style={{ color: '#22C55E' }} />
+                    <span className="text-xs font-bold uppercase tracking-widest" style={{ color: '#86EFAC', fontFamily: 'var(--font-mono)' }}>
+                      Impact
+                    </span>
+                  </div>
+                  <h2 className="text-2xl sm:text-3xl font-bold leading-tight" style={{ fontFamily: 'var(--font-display)', letterSpacing: '-0.01em' }}>
+                    {data.summary.speedup_factor ? (
+                      <>Orion diagnoses incidents <span style={{ color: '#22C55E' }}>{data.summary.speedup_factor}× faster</span> than a human</>
+                    ) : (
+                      <>AI-speed incident diagnosis</>
+                    )}
+                  </h2>
+                  <p className="text-sm mt-1.5 max-w-xl" style={{ color: 'var(--text-2)' }}>
+                    From alert to a full root-cause analysis with a proposed fix — before an on-call engineer has even opened the dashboard.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-5 flex-shrink-0">
+                  <div className="text-center">
+                    <p className="text-3xl sm:text-4xl font-bold leading-none" style={{ fontFamily: 'var(--font-display)', color: '#22C55E' }}>
+                      {data.summary.mttd_display}
+                    </p>
+                    <p className="text-[11px] mt-1.5" style={{ color: 'var(--text-3)' }}>Orion diagnosis</p>
+                  </div>
+                  <span className="text-xs font-bold" style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}>vs</span>
+                  <div className="text-center">
+                    <p className="text-3xl sm:text-4xl font-bold leading-none" style={{ fontFamily: 'var(--font-display)', color: 'var(--text-3)' }}>
+                      {data.summary.human_baseline_display}
+                    </p>
+                    <p className="text-[11px] mt-1.5" style={{ color: 'var(--text-3)' }}>human triage</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             {/* ── KPI Strip ── */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
               <KpiCard

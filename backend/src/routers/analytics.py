@@ -7,6 +7,10 @@ from fastapi import APIRouter
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/analytics", tags=["analytics"])
 
+# Industry baseline: a human on-call engineer typically takes ~30 minutes just to
+# triage and diagnose an infra incident before any fix is attempted.
+HUMAN_TRIAGE_BASELINE_SECONDS = 30 * 60
+
 # Reference to the in-memory incident store — injected at startup
 _incident_store: Dict[str, Dict[str, Any]] = {}
 
@@ -43,6 +47,27 @@ def get_analytics():
 
     if mttr_values:
         mttr_seconds = sum(mttr_values) / len(mttr_values)
+
+    # Time-to-diagnosis: how fast the AI produces an RCA — from incident creation
+    # to the synthesis_node timeline entry. This is the headline "AI speed" metric.
+    ttd_values = []
+    for inc in incidents:
+        try:
+            created = datetime.datetime.fromisoformat(inc["created_at"].replace("Z", "+00:00"))
+            for entry in inc.get("timeline", []):
+                if entry.get("node") == "synthesis_node":
+                    ts = datetime.datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00"))
+                    dur = (ts - created).total_seconds()
+                    if 0 < dur < 3600:
+                        ttd_values.append(dur)
+                    break
+        except Exception:
+            pass
+
+    mttd_seconds = (sum(ttd_values) / len(ttd_values)) if ttd_values else None
+    speedup_factor = (
+        round(HUMAN_TRIAGE_BASELINE_SECONDS / mttd_seconds) if mttd_seconds else None
+    )
 
     # Resolution rate
     resolution_rate = round((len(completed) / total * 100), 1) if total > 0 else 0
@@ -104,6 +129,11 @@ def get_analytics():
             "approval_rate": approval_rate,
             "mttr_seconds": round(mttr_seconds, 1) if mttr_seconds else None,
             "mttr_display": _format_duration(mttr_seconds) if mttr_seconds else "N/A",
+            # Headline impact metric: AI time-to-diagnosis vs human baseline.
+            "mttd_seconds": round(mttd_seconds, 1) if mttd_seconds else None,
+            "mttd_display": _format_duration(mttd_seconds) if mttd_seconds else "N/A",
+            "human_baseline_display": "~30 min",
+            "speedup_factor": speedup_factor,
         },
         "severity_breakdown": severities,
         "top_services": top_services,
