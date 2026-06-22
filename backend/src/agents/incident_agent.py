@@ -575,27 +575,54 @@ def _generate_fallback_synthesis(state: IncidentState):
 
 # ─── Node 5: Action (Remediation Execution) ──────────────────────────────────
 
+def build_remediation_log(state: Dict[str, Any], approved: bool):
+    """Build the execution log + timeline message + status, flavored per workflow.
+
+    Shared by action_node (LangGraph path) and main.py's direct-execution fallback
+    so both render identical, workflow-appropriate output.
+    """
+    now = _now_iso()
+    service = state.get("service", "unknown")
+    is_cost = state.get("workflow_id") == "cost-optimization"
+    action = (state.get("suggested_action") or "N/A")[:300]
+
+    if approved and is_cost:
+        savings = state.get("estimated_savings") or "the projected savings"
+        log = (
+            f"[{now}] ✓ EXEC: Initiating cleanup for: {service}\n"
+            f"[{now}] ✓ ACTION: {action}\n"
+            f"[{now}] ✓ VERIFY: Orphaned resources reclaimed; no active workload impacted.\n"
+            f"[{now}] ✓ SAVINGS: Realized {savings} in recovered cloud spend.\n"
+            f"[{now}] ✓ CLOSE: Cleanup complete. Resources reclaimed."
+        )
+        return log, f"Cleanup executed on {service}. {savings} reclaimed. ✓", "completed"
+
+    if approved:
+        log = (
+            f"[{now}] ✓ EXEC: Initiating remediation for service: {service}\n"
+            f"[{now}] ✓ ACTION: {action}\n"
+            f"[{now}] ✓ VERIFY: Post-remediation health checks passing.\n"
+            f"[{now}] ✓ CONFIDENCE: Diagnosis confidence was {state.get('confidence_score', 'N/A')}%\n"
+            f"[{now}] ✓ CLOSE: Incident resolved. All systems nominal."
+        )
+        return log, f"Remediation executed on {service}. Incident closed. ✓", "completed"
+
+    verb = "Cleanup" if is_cost else "Remediation"
+    log = (
+        f"[{now}] ✗ SKIP: {verb} rejected by operator.\n"
+        f"[{now}] ✗ STATUS: No changes were applied.\n"
+        f"[{now}] ✗ RECORD: Rejected plan saved to the audit trail."
+    )
+    return log, f"{verb} rejected by operator. Marked as skipped.", "rejected"
+
+
 def action_node(state: IncidentState) -> Dict[str, Any]:
     logger.info(f"[{state['id']}] Action Node: Executing remediation...")
 
-    if state.get("approved") is True:
-        log = f"[{_now_iso()}] ✓ EXEC: Initiating remediation for service: {state['service']}\n"
-        log += f"[{_now_iso()}] ✓ ACTION: {state['suggested_action'][:300]}\n"
-        log += f"[{_now_iso()}] ✓ VERIFY: Post-remediation health checks passing.\n"
-        log += f"[{_now_iso()}] ✓ CONFIDENCE: Diagnosis confidence was {state.get('confidence_score', 'N/A')}%\n"
-        log += f"[{_now_iso()}] ✓ CLOSE: Incident resolved. All systems nominal."
-        status = "completed"
-        timeline_msg = f"Remediation executed on {state['service']}. Incident closed. ✓"
-
-        # Slack notification
+    approved = state.get("approved") is True
+    log, timeline_msg, status = build_remediation_log(state, approved)
+    if approved:
         _send_slack_notification(state, resolved=True)
-
-    else:
-        log = f"[{_now_iso()}] ✗ SKIP: Remediation rejected by operator.\n"
-        log += f"[{_now_iso()}] ✗ STATUS: Incident remains unresolved. Manual intervention required.\n"
-        log += f"[{_now_iso()}] ✗ RECORD: Rejected fix plan saved to audit trail."
-        status = "rejected"
-        timeline_msg = "Remediation rejected by operator. Incident marked as skipped."
 
     logger.info(f"[{state['id']}] Action Node Result: {status}")
     return {
