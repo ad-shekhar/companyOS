@@ -118,6 +118,10 @@ export interface AnalyticsData {
     approval_rate: number;
     mttr_seconds: number | null;
     mttr_display: string;
+    mttd_seconds: number | null;
+    mttd_display: string;
+    human_baseline_display: string;
+    speedup_factor: number | null;
   };
   severity_breakdown: Record<string, number>;
   top_services: Array<{ service: string; total: number; resolved: number; severity_critical: number }>;
