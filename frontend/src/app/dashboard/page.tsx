@@ -51,6 +51,14 @@ const ALERTS: (TriggerPayload & { about: string })[] = [
     severity: 'HIGH',
     about: 'Payments are slow — customers abandoning checkout',
   },
+  {
+    workflow_id: 'cost-optimization',
+    alert_title: 'Cost: orphaned cloud resources detected',
+    alert_description: '12 unattached EBS volumes (3.2TB) idle for 30+ days, plus an idle ElastiCache node — accruing spend with no active workload.',
+    service: 'aws-account-prod',
+    severity: 'MEDIUM',
+    about: 'Wasted cloud spend — safe to clean up and save $',
+  },
 ];
 
 /* ── Status badge ── */

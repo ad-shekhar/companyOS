@@ -87,6 +87,8 @@ export interface TriggerPayload {
   alert_description: string;
   service: string;
   severity: string;
+  /** Which workflow runs this event. Defaults to "incident-response" on the backend. */
+  workflow_id?: string;
 }
 
 export interface BrainDocument {
