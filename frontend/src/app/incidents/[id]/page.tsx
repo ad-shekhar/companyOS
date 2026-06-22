@@ -6,7 +6,7 @@ import Link from 'next/link';
 import {
   ChevronLeft, Check, X, RotateCw, ShieldAlert, BookOpen,
   FileText, AlertTriangle, Terminal, CheckCircle2, Clock,
-  Activity, Copy, Loader2, ArrowRight, GitBranch, Zap, TrendingUp
+  Activity, Copy, Loader2, ArrowRight, GitBranch, Zap, TrendingUp, Brain
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { fetchIncidentDetail, approveIncident, Incident, formatRelativeTime } from '../../../utils/api';
@@ -694,6 +694,49 @@ export default function IncidentDetailPage() {
                     </div>
                     <div className="terminal max-h-48 overflow-y-auto">
                       <code className="whitespace-pre-wrap t-cyan">{incident.suggested_action}</code>
+                    </div>
+                  </div>
+                )}
+
+                {/* Learning loop — previously-rejected fixes the agent avoided */}
+                {incident.suppressed_actions && incident.suppressed_actions.length > 0 && (
+                  <div
+                    className="mb-6 rounded-xl p-4"
+                    style={{ background: 'rgba(168,85,247,0.08)', border: '1px solid rgba(168,85,247,0.35)' }}
+                  >
+                    <div className="flex items-center gap-2 mb-2">
+                      <Brain className="w-4 h-4" style={{ color: '#C084FC' }} />
+                      <p
+                        className="text-xs font-bold uppercase tracking-widest"
+                        style={{ color: '#C084FC', fontFamily: 'var(--font-mono)' }}
+                      >
+                        Learning loop active
+                      </p>
+                    </div>
+                    <p className="text-sm mb-3" style={{ color: 'var(--text-2)' }}>
+                      Orion avoided {incident.suppressed_actions.length} previously-rejected
+                      {incident.suppressed_actions.length === 1 ? ' fix' : ' fixes'} and proposed a different remediation.
+                    </p>
+                    <div className="flex flex-col gap-2">
+                      {incident.suppressed_actions.map((s, i) => (
+                        <div
+                          key={i}
+                          className="rounded-lg p-3"
+                          style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                        >
+                          <div className="flex items-start gap-2">
+                            <X className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" style={{ color: '#FCA5A5' }} />
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium line-through" style={{ color: 'var(--text-2)' }}>
+                                {s.rejected_action}
+                              </p>
+                              <p className="text-xs mt-1" style={{ color: 'var(--text-3)' }}>
+                                Rejected before{s.service ? ` on ${s.service}` : ''}: “{s.rejection_reason}”
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 )}
