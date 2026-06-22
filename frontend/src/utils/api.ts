@@ -48,6 +48,7 @@ export interface Incident {
   confidence_score: number;
   risk_level: string;
   estimated_fix_time: string;
+  suppressed_actions?: SuppressedAction[];
   status: 'triggered' | 'researched' | 'synthesized' | 'pending_approval' | 'approved' | 'rejected' | 'completed';
   approved: boolean | null;
   remediation_log: string | null;
@@ -55,6 +56,18 @@ export interface Incident {
   created_at: string;
   updated_at: string;
   timeline: TimelineEntry[];
+}
+
+/** A previously-rejected fix the learning loop steered the agent away from. */
+export interface SuppressedAction {
+  rejected_action: string;
+  rejection_reason: string;
+  service: string;
+  score: number;
+  /** Remediation approaches detected in the rejected fix (e.g. "circuit breaker"). */
+  concepts?: string[];
+  /** True = relevant to this incident and hard-suppressed; false = advisory caution only. */
+  binding?: boolean;
 }
 
 export interface SimilarIncident {
