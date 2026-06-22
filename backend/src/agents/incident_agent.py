@@ -39,6 +39,7 @@ class IncidentState(TypedDict):
     suggested_actions: List[Dict[str, Any]] # Structured proposed tasks
     confidence_score: int                # 0-100
     risk_level: str                      # low | medium | high | critical
+    suppressed_actions: List[Dict[str, Any]] # Learning loop: rejected fixes the agent avoided this run
     
     # Execution & Human Gate
     approved_actions: List[int]          # Indexes of approved actions
@@ -179,6 +180,18 @@ def synthesis_node(state: IncidentState) -> Dict[str, Any]:
             )
         rejection_ctx += "You must propose a DIFFERENT remediation action.\n"
 
+    # Learning loop: surface the rejections that steered this diagnosis so the
+    # operator can SEE that the agent avoided previously-rejected fixes.
+    suppressed_actions = [
+        {
+            "rejected_action": r.get("rejected_action", ""),
+            "rejection_reason": r.get("rejection_reason", ""),
+            "service": r.get("service", ""),
+            "score": round(float(r.get("_score", 0)), 3),
+        }
+        for r in rejections
+    ]
+
     from src.database.graph_db import get_incident_neighborhood
     topology_ctx = get_incident_neighborhood(settings.SQLITE_DB_PATH, state.get("service", "unknown"))
 
@@ -277,6 +290,11 @@ Generate the structured diagnosis:"""
         f"Synthesis complete ({'Gemini 2.5 Flash' if llm_used else 'Rule-based fallback'}). "
         f"Confidence: {confidence_score}% | Risk: {risk_level}. Awaiting human approval."
     )
+    if suppressed_actions:
+        timeline_msg += (
+            f" 🧠 Learning loop active: avoided {len(suppressed_actions)} "
+            f"previously-rejected fix(es) and proposed a different remediation."
+        )
 
     return {
         "rca": rca_text,
@@ -284,6 +302,7 @@ Generate the structured diagnosis:"""
         "confidence_score": confidence_score,
         "risk_level": risk_level,
         "estimated_fix_time": estimated_fix_time,
+        "suppressed_actions": suppressed_actions,
         "status": "pending_approval",
         "current_node": "synthesis_node",
         "updated_at": _now_iso(),

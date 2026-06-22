@@ -336,6 +336,7 @@ async def trigger_incident(payload: TriggerIncidentPayload):
         "confidence_score": 0,
         "risk_level": "unknown",
         "estimated_fix_time": "unknown",
+        "suppressed_actions": [],
         "status": "triggered",
         "approved": None,
         "remediation_log": None,
