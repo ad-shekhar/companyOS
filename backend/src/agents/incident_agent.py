@@ -72,6 +72,35 @@ def _append_timeline(state: IncidentState, node: str, message: str) -> List[Dict
     return timeline
 
 
+# ─── Learning Loop: remediation concept extraction ───────────────────────────
+# Maps a human-readable remediation "approach" to the keywords that signal it.
+# When an operator rejects a fix we extract its concepts so the agent avoids the
+# whole class of remediation — not just the exact wording it was rejected under.
+_REMEDIATION_CONCEPTS: Dict[str, List[str]] = {
+    "circuit breaker": ["circuit breaker", "breaker"],
+    "connection timeout change": ["read timeout", "connection timeout", "socket timeout", "outbound timeout"],
+    "service restart": ["restart", "reboot", "bounce", "rollout restart"],
+    "rollback": ["rollback", "roll back", "revert"],
+    "scale up": ["scale up", "scale out", "add replicas", "increase replicas", "autoscale"],
+    "resource limit increase": ["memory limit", "increase memory", "resource limit", "cpu request"],
+    "cache change": ["flush cache", "clear cache", "evict", "ttl"],
+    "failover": ["failover", "fail over", "promote replica"],
+    "credential rotation": ["rotate", "api token", "renew certificate", "cert-manager"],
+}
+
+
+def _extract_action_concepts(text: str) -> List[str]:
+    """Return the remediation approaches referenced in a free-text action plan."""
+    if not text:
+        return []
+    lowered = text.lower()
+    found: List[str] = []
+    for label, patterns in _REMEDIATION_CONCEPTS.items():
+        if any(p in lowered for p in patterns) and label not in found:
+            found.append(label)
+    return found
+
+
 # ─── Node 1: Monitor / Parse Alert ───────────────────────────────────────────
 
 def monitor_node(state: IncidentState) -> Dict[str, Any]:
@@ -169,8 +198,27 @@ def synthesis_node(state: IncidentState) -> Dict[str, Any]:
 
     github_ctx = state.get("github_context", "")
 
-    rejection_ctx = ""
     rejections = state.get("similar_rejections", [])
+
+    # Learning loop: extract the remediation *concepts* behind each rejected fix
+    # (e.g. "circuit breaker") so the agent avoids the approach — not just the
+    # verbatim text — and the operator can see exactly what was suppressed.
+    suppressed_actions = []
+    forbidden_concepts: List[str] = []
+    for r in rejections:
+        concepts = _extract_action_concepts(r.get("rejected_action", ""))
+        for c in concepts:
+            if c not in forbidden_concepts:
+                forbidden_concepts.append(c)
+        suppressed_actions.append({
+            "rejected_action": r.get("rejected_action", ""),
+            "rejection_reason": r.get("rejection_reason", ""),
+            "service": r.get("service", ""),
+            "score": round(float(r.get("_score", 0)), 3),
+            "concepts": concepts,
+        })
+
+    rejection_ctx = ""
     if rejections:
         rejection_ctx += "\n=== WARNING: PREVIOUSLY REJECTED ACTIONS ===\n"
         for r in rejections:
@@ -178,19 +226,12 @@ def synthesis_node(state: IncidentState) -> Dict[str, Any]:
                 f"- DO NOT suggest: '{r.get('rejected_action')}'\n"
                 f"  Reason for operator rejection: '{r.get('rejection_reason')}'\n"
             )
-        rejection_ctx += "You must propose a DIFFERENT remediation action.\n"
-
-    # Learning loop: surface the rejections that steered this diagnosis so the
-    # operator can SEE that the agent avoided previously-rejected fixes.
-    suppressed_actions = [
-        {
-            "rejected_action": r.get("rejected_action", ""),
-            "rejection_reason": r.get("rejection_reason", ""),
-            "service": r.get("service", ""),
-            "score": round(float(r.get("_score", 0)), 3),
-        }
-        for r in rejections
-    ]
+        if forbidden_concepts:
+            rejection_ctx += (
+                "Specifically, you MUST NOT propose any remediation involving: "
+                + ", ".join(forbidden_concepts) + ".\n"
+            )
+        rejection_ctx += "Propose a DIFFERENT remediation that avoids the approaches above.\n"
 
     from src.database.graph_db import get_incident_neighborhood
     topology_ctx = get_incident_neighborhood(settings.SQLITE_DB_PATH, state.get("service", "unknown"))
@@ -313,15 +354,27 @@ Generate the structured diagnosis:"""
 def _generate_fallback_synthesis(state: IncidentState):
     similars = state.get("similar_incidents", [])
     rejections = state.get("similar_rejections", [])
-    rejected_actions = [r.get('rejected_action', '').strip().lower() for r in rejections]
 
+    # Concepts the operator has already rejected — avoid this whole class of fix.
+    forbidden_concepts: List[str] = []
+    for r in rejections:
+        for c in _extract_action_concepts(r.get("rejected_action", "")):
+            if c not in forbidden_concepts:
+                forbidden_concepts.append(c)
+
+    current_service = state.get("service", "")
     best_remediation = None
-    for best in similars:
-        action = best.get('remediation_plan', best.get('content', ''))
-        # If it's not rejected
-        if not any(rejected in action.lower() for rejected in rejected_actions if rejected):
-            best_remediation = best
-            break
+    for cand in similars:
+        action = cand.get("remediation_plan", cand.get("content", "")) or ""
+        # Skip any past fix that reuses a rejected approach.
+        if forbidden_concepts and any(c in forbidden_concepts for c in _extract_action_concepts(action)):
+            continue
+        # Once we've suppressed a rejected approach, only trust a same-service
+        # match — an unrelated incident's plan is worse than safe standard ops.
+        if forbidden_concepts and current_service and cand.get("service") and cand.get("service") != current_service:
+            continue
+        best_remediation = cand
+        break
 
     if best_remediation:
         rca = f"Based on similarity to past incident: **{best_remediation.get('title', 'N/A')}**.\n\n"
@@ -330,13 +383,21 @@ def _generate_fallback_synthesis(state: IncidentState):
     else:
         rca = (
             f"Primary alert triage completed. Service `{state['service']}` is experiencing anomalous behaviour "
-            f"causing a {state['severity']} alert. No historical matches or alternative non-rejected matches found in DataBrain."
+            f"causing a {state['severity']} alert. No safe historical match found that avoids the rejected approach."
         )
-        action = (
-            f"1. Check logs for service `{state['service']}` using Orion analytics.\n"
-            f"2. Perform standard rolling restart of pods.\n"
-            f"3. Verify resource limits in Kubernetes deployment manifest."
-        )
+        steps = [
+            f"Check logs and traces for service `{state['service']}` using Orion analytics to localize the fault.",
+            "Perform a standard rolling restart of the affected pods.",
+            "Verify recent configuration and deploy changes in the Kubernetes manifest.",
+        ]
+        # Never re-introduce a rejected approach through the generic steps either.
+        if forbidden_concepts:
+            steps = [s for s in steps if not any(c in forbidden_concepts for c in _extract_action_concepts(s))]
+        action = "\n".join(f"{i + 1}. {s}" for i, s in enumerate(steps))
+
+    # Make the avoidance explicit in the RCA so the learning is legible.
+    if forbidden_concepts:
+        rca = f"_Avoided previously-rejected approaches: {', '.join(forbidden_concepts)}._\n\n" + rca
     return rca, action
 
 
